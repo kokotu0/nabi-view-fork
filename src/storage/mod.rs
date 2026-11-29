@@ -503,6 +503,9 @@ impl Store {
                 thumbnail TEXT,
                 UNIQUE(kind, path)
             );
+            CREATE TABLE IF NOT EXISTS workflow_folder (
+                id INTEGER PRIMARY KEY CHECK(id = 1), destination BLOB NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS recent_moves (
                 id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE
             );",
@@ -515,6 +518,27 @@ impl Store {
     /// Regenerable thumbnails live in the OS application cache, not user state.
     pub fn thumbnail_dir(&self) -> PathBuf {
         self.cache.join("thumbnails")
+    }
+
+    pub(crate) fn workflow_folder(&self) -> Result<Option<Vec<u8>>, String> {
+        self.connection()?
+            .query_row(
+                "SELECT destination FROM workflow_folder WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn remember_workflow_folder(&self, destination: &[u8]) -> Result<(), String> {
+        self.connection()?
+            .execute(
+                "INSERT OR REPLACE INTO workflow_folder (id, destination) VALUES (1, ?1)",
+                [destination],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     pub fn record_move(&self, path: &Path, limit: usize) -> Result<(), String> {
@@ -1003,6 +1027,7 @@ impl Store {
                     "BEGIN;
                     DELETE FROM library WHERE kind = {};
                     DELETE FROM recent_moves;
+                    DELETE FROM workflow_folder;
                     DROP TABLE IF EXISTS window_state;
                     COMMIT;",
                     Kind::Recent.code()
@@ -1232,17 +1257,17 @@ fn accessible_library_folder(path: &Path) -> bool {
 
 // Paths are machine-local state. Preserve filenames that cannot be represented by UTF-8.
 #[cfg(unix)]
-fn encode_path(path: &Path) -> Vec<u8> {
+pub(crate) fn encode_path(path: &Path) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
     path.as_os_str().as_bytes().to_vec()
 }
 #[cfg(unix)]
-fn decode_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
+pub(crate) fn decode_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     Ok(PathBuf::from(OsString::from_vec(bytes)))
 }
 #[cfg(windows)]
-fn encode_path(path: &Path) -> Vec<u8> {
+pub(crate) fn encode_path(path: &Path) -> Vec<u8> {
     use std::os::windows::ffi::OsStrExt;
     path.as_os_str()
         .encode_wide()
@@ -1250,7 +1275,7 @@ fn encode_path(path: &Path) -> Vec<u8> {
         .collect()
 }
 #[cfg(windows)]
-fn decode_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
+pub(crate) fn decode_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     let pairs = bytes.chunks_exact(2);
     if !pairs.remainder().is_empty() {

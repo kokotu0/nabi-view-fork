@@ -122,6 +122,7 @@ impl Viewer {
             "normalize-names" => self.open_rename_dialog_for_files(ctx),
             "trash" => self.trash_files(ctx),
             "undo-trash" => self.undo(ctx),
+            "ai-workflow" => self.open_workflow(ctx),
             "metadata" => {
                 if self.inspector.open {
                     self.inspector.close();

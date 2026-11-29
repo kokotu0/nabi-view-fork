@@ -696,3 +696,96 @@ fn metadata_font_setting_reaches_the_rendered_inspector() {
         }
     }));
 }
+
+#[test]
+fn workflow_chrome_follows_the_image_and_failed_extraction_only_shows_a_toast() {
+    let fixtures = tempfile::tempdir().unwrap();
+    for (name, workflow) in [
+        (
+            "1.png",
+            Some(r#"{"version":0.4,"nodes":[{"id":1,"type":"KSampler"}],"links":[]}"#),
+        ),
+        ("2.png", Some("{")),
+        ("3.png", None),
+    ] {
+        let file = std::fs::File::create(fixtures.path().join(name)).unwrap();
+        let mut encoder = png::Encoder::new(file, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        if let Some(json) = workflow {
+            encoder
+                .add_text_chunk("workflow".into(), json.into())
+                .unwrap();
+        }
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[128; 3])
+            .unwrap();
+    }
+    let mut window = TestWindow::open(Some(fixtures.path().join("1.png")));
+    window.reveal_controls();
+    window.wait_for("AI");
+    let ai = window.titlebar_icon("ai-workflow").rect;
+    assert!(ai.left() >= window.titlebar_icon("metadata").rect.right());
+    window.click(ai.center());
+    window.wait_for("노드 1개");
+    for _ in 0..3 {
+        window.draw(None);
+    }
+    let input = window
+        .ctx
+        .read_response(egui::Id::unique("workflow-path"))
+        .unwrap()
+        .rect;
+    let icon = |name: &str| {
+        window
+            .ctx
+            .read_response(egui::Id::unique(("titlebar", name)))
+            .unwrap()
+            .rect
+    };
+    let folder = icon("workflow-browse");
+    let save = icon("workflow-save");
+    assert!(input.right() <= folder.left() && folder.right() <= save.left());
+    assert!((input.center().y - save.center().y).abs() < 2.);
+    let modal = window
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::unique("workflow-window")))
+        .unwrap();
+    assert!(
+        modal.bottom() - save.bottom() < 28.,
+        "unused space: {modal:?}, {save:?}"
+    );
+    let downloads = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|p| p.join("Downloads")))
+        .unwrap();
+    assert!(window.draw(None).0.contains(downloads.to_str().unwrap()));
+    window.click(input.center());
+    let destination = tempfile::tempdir().unwrap();
+    replace_zoom_text(&mut window, destination.path().to_str().unwrap());
+    window.click(save.center());
+    window.wait_for("저장 성공");
+    assert!(destination.path().join("1.workflow.json").is_file());
+    window.reveal_controls();
+    window.click(window.titlebar_icon("ai-workflow").rect.center());
+    window.wait_for(destination.path().to_str().unwrap());
+    window.draw(Some(Key::Escape));
+    window.draw(Some(Key::ArrowRight));
+    window.wait_for("2.png");
+    window.reveal_controls();
+    window.wait_for("AI");
+    window.click(window.titlebar_icon("ai-workflow").rect.center());
+    window.wait_for("워크플로우 추출 실패");
+    assert!(!window.draw(None).0.contains("워크플로우 다운로드"));
+    window.draw(Some(Key::ArrowRight));
+    window.wait_for("3.png");
+    window.reveal_controls();
+    assert!(!window.draw(None).0.lines().any(|line| line == "AI"));
+    assert!(
+        window
+            .ctx
+            .read_response(egui::Id::unique(("titlebar", "ai-workflow")))
+            .is_none()
+    );
+}

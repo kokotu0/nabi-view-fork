@@ -802,20 +802,6 @@ fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
     window.wait_for("(1/1)");
     assert!(!paths[2].exists() && paths[3].exists());
 
-    let press_undo = |window: &mut TestWindow| {
-        let modifiers = egui::Modifiers {
-            command: true,
-            ctrl: !cfg!(target_os = "macos"),
-            mac_cmd: cfg!(target_os = "macos"),
-            ..Default::default()
-        };
-        window.draw_events(
-            [true, false]
-                .map(|pressed| key_event(Key::Z, pressed, false, modifiers))
-                .into(),
-            modifiers,
-        );
-    };
     press_undo(&mut window);
     window.wait_for(tr("images-restored-from-trash"));
     window.wait_for("(2/2)");

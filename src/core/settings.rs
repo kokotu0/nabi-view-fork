@@ -96,8 +96,8 @@ pub struct KeyboardShortcut {
     pub key: String,
 }
 
-/// Wheel gestures either turn pages or zoom.
-pub(crate) const WHEEL_ACTIONS: &[&str] = &["page", "zoom", "none"];
+/// Actions available to each desktop wheel gesture.
+pub(crate) const WHEEL_ACTIONS: &[&str] = &["page", "select-page", "zoom", "none"];
 /// Primary-button drags either move the window or pan the image. A pan that
 /// starts on the background instead of an image moves the window.
 pub(crate) const DRAG_ACTIONS: &[&str] = &["window", "pan", "none"];
@@ -111,6 +111,9 @@ pub(crate) const MOUSE_NONE: &str = "none";
 pub struct MouseSettings {
     pub wheel: String,
     pub primary_wheel: String,
+    // A missing field identifies settings saved with the former primary-wheel default.
+    #[serde(default)]
+    pub shift_wheel: String,
     pub reverse_wheel: bool,
     pub right_click: String,
     pub middle_click: String,
@@ -126,7 +129,8 @@ impl Default for MouseSettings {
     fn default() -> Self {
         Self {
             wheel: "zoom".into(),
-            primary_wheel: MOUSE_NONE.into(),
+            primary_wheel: "page".into(),
+            shift_wheel: "select-page".into(),
             reverse_wheel: false,
             right_click: "open".into(),
             middle_click: CLICK_MENU.into(),
@@ -150,6 +154,9 @@ impl MouseSettings {
     /// Unknown values (from a newer or hand-edited file) fall back per gesture.
     pub(crate) fn normalize(&mut self) {
         let defaults = Self::default();
+        if self.shift_wheel.is_empty() && self.primary_wheel == MOUSE_NONE {
+            self.primary_wheel.clone_from(&defaults.primary_wheel);
+        }
         for (value, default, allowed) in [
             (&mut self.wheel, defaults.wheel, WHEEL_ACTIONS),
             (
@@ -157,6 +164,7 @@ impl MouseSettings {
                 defaults.primary_wheel,
                 WHEEL_ACTIONS,
             ),
+            (&mut self.shift_wheel, defaults.shift_wheel, WHEEL_ACTIONS),
             (&mut self.drag, defaults.drag, DRAG_ACTIONS),
             (&mut self.primary_drag, defaults.primary_drag, DRAG_ACTIONS),
         ] {

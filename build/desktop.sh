@@ -79,9 +79,9 @@ if [ "$action" != binary ]; then
         *-apple-darwin|universal)
             set -- --target "$target"
             case "$action" in
-                full) set -- "$@" --dmg ;;
+                full) set -- "$@" --dmg --open-dmg ;;
                 package-only) set -- "$@" --no-build ;;
-                dmg-only) set -- "$@" --dmg-only ;;
+                dmg-only) set -- "$@" --dmg-only --open-dmg ;;
             esac
             [ "$dry_run" = false ] || set -- "$@" --dry-run
             exec sh build/package-macos.sh "$@"

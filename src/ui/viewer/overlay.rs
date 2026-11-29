@@ -37,7 +37,7 @@ pub(super) fn show<T>(
     fullscreen: bool,
     content: impl FnOnce(&mut egui::Ui) -> T,
 ) -> egui::ModalResponse<T> {
-    show_impl(ctx, id, fullscreen, false, content).expect("modal response")
+    show_impl(ctx, id, fullscreen, Panel::Fixed, content).expect("modal response")
 }
 
 /// The empty viewer's menu is a base screen, so its titlebar remains usable.
@@ -47,15 +47,40 @@ pub(super) fn show_menu(
     default_menu: bool,
     content: impl FnOnce(&mut egui::Ui),
 ) -> bool {
-    show_impl(ctx, "command-menu", fullscreen, default_menu, content)
-        .is_some_and(|modal| modal.should_close())
+    show_impl(
+        ctx,
+        "command-menu",
+        fullscreen,
+        if default_menu {
+            Panel::Base
+        } else {
+            Panel::Fixed
+        },
+        content,
+    )
+    .is_some_and(|modal| modal.should_close())
+}
+
+enum Panel {
+    Fixed,
+    ContentHeight,
+    Base,
+}
+
+pub(super) fn content_height<T>(
+    ctx: &egui::Context,
+    id: &'static str,
+    fullscreen: bool,
+    content: impl FnOnce(&mut egui::Ui) -> T,
+) -> egui::ModalResponse<T> {
+    show_impl(ctx, id, fullscreen, Panel::ContentHeight, content).expect("modal response")
 }
 
 fn show_impl<T>(
     ctx: &egui::Context,
     id: &'static str,
     fullscreen: bool,
-    base_screen: bool,
+    panel: Panel,
     content: impl FnOnce(&mut egui::Ui) -> T,
 ) -> Option<egui::ModalResponse<T>> {
     let screen = ctx.viewport_rect();
@@ -75,7 +100,11 @@ fn show_impl<T>(
     let content = |ui: &mut egui::Ui| {
         forms::style(ui);
         let inner = (size - Vec2::splat(2. * margin as f32)).max(Vec2::splat(1.));
-        ui.set_min_size(inner);
+        if matches!(panel, Panel::ContentHeight) {
+            ui.set_min_width(inner.x);
+        } else {
+            ui.set_min_size(inner);
+        }
         ui.set_max_size(inner);
         if draggable {
             chrome_drag(ui, ui.min_rect().expand(margin as f32));
@@ -83,7 +112,7 @@ fn show_impl<T>(
         ui.with_layout(crate::ui::direction::vertical(), content)
             .inner
     };
-    if base_screen {
+    if matches!(panel, Panel::Base) {
         let area = egui::Area::new(id)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .order(egui::Order::Foreground)

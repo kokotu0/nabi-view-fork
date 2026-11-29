@@ -3,7 +3,7 @@ set -eu
 
 usage() {
     cat <<'EOF'
-Usage: sh build/package-macos.sh [--target TARGET] [--dmg | --dmg-only] [--no-build] [--dry-run] [--print-output-dir]
+Usage: sh build/package-macos.sh [--target TARGET] [--dmg | --dmg-only] [--open-dmg] [--no-build] [--dry-run] [--print-output-dir]
 
 TARGET: aarch64-apple-darwin | x86_64-apple-darwin | universal
 Without --target, build the Rust host architecture.
@@ -20,6 +20,7 @@ The bundle is ad-hoc signed for local use, not notarized or App Store signed.
 --no-build packages existing release binaries without compiling.
 App packaging fetches locked crate sources as needed for complete license notices.
 --dmg-only creates only the DMG from the existing app, leaving the app untouched.
+--open-dmg opens the finished DMG after successful verification and publication.
 DMG creation writes its layout directly; no disk mount or Finder automation is used.
 --dry-run prints the build plan without building or changing files.
 --print-output-dir prints only the resolved output directory, without building.
@@ -29,6 +30,7 @@ EOF
 target=''
 dry_run=false
 dmg=false
+open_dmg=false
 dmg_only=false
 no_build=false
 print_output=false
@@ -42,6 +44,7 @@ while [ "$#" -gt 0 ]; do
             ;;
         --dry-run) dry_run=true; shift ;;
         --dmg) dmg=true; shift ;;
+        --open-dmg) open_dmg=true; shift ;;
         --dmg-only) dmg=true; dmg_only=true; no_build=true; shift ;;
         --no-build) no_build=true; shift ;;
         --print-output-dir) print_output=true; shift ;;
@@ -131,6 +134,7 @@ if [ "$dry_run" = true ]; then
     if [ "$dmg" = true ]; then
         echo 'Write Retina artwork and Finder layout; create HFS+ image without mounting; verify the embedded app; compress to UDZO.'
         printf 'Verify styled drag-to-Applications disk image: %s\n' "$dmg_output"
+        [ "$open_dmg" = false ] || printf 'Open verified DMG: %s\n' "$dmg_output"
     fi
     exit 0
 fi
@@ -343,4 +347,7 @@ if [ "$dmg_only" = false ]; then
 fi
 if [ "$dmg" = true ]; then
     printf 'DMG: %s\n' "$dmg_output"
+    if [ "$open_dmg" = true ]; then
+        open "$dmg_output" || printf 'DMG는 생성되었지만 자동으로 열 수 없습니다: %s\n' "$dmg_output" >&2
+    fi
 fi

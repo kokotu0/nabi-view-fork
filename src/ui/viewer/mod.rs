@@ -1,4 +1,5 @@
 mod actions;
+mod ai_workflow;
 #[cfg(any(target_os = "android", test))]
 mod android_sources;
 mod animation;
@@ -31,6 +32,7 @@ mod mobile_sources;
 mod mobile_swipe;
 mod move_files;
 mod navigation;
+mod output_folder;
 mod overlay;
 mod prefill;
 mod prewarm;
@@ -378,7 +380,7 @@ pub struct Viewer {
     pictures: HashMap<PathBuf, Picture>,
     // Dimensions survive texture eviction, so page grouping remains stable.
     page_sizes: HashMap<PathBuf, [u32; 2]>,
-    // Group pages using the monitor, independently of window size and chrome.
+    // Desktop monitor or unobstructed mobile viewport, before reserving viewer controls.
     layout_monitor: Vec2,
     // Two-page spreads are offered only when the display is wider than tall.
     landscape: bool,
@@ -409,6 +411,7 @@ pub struct Viewer {
     archives: archive::Archives,
     recent_moves: Vec<PathBuf>,
     move_dialog: Option<move_files::MoveDialog>,
+    workflow_dialog: Option<ai_workflow::Dialog>,
     convert_dialog: Option<convert_images::Dialog>,
     rename_dialog: Option<rename_files::RenameDialog>,
     zoom: f32,
@@ -632,6 +635,7 @@ impl Viewer {
             recent_moves: Vec::new(),
             move_dialog: None,
             rename_dialog: None,
+            workflow_dialog: None,
             convert_dialog: None,
             zoom: 1.0,
             zoom_override: None,
@@ -769,6 +773,7 @@ impl Viewer {
         self.move_window(ctx);
         self.rename_window(ctx);
         self.convert_window(ctx);
+        self.workflow_window(ctx);
         self.bookmark_window(ctx);
         self.archive_window(ctx);
         self.clear_recent_window(ctx);
@@ -830,6 +835,8 @@ impl Viewer {
             self.library.dialog = None;
         } else if self.archives.password_prompt_open() {
             self.leave_archive();
+        } else if self.workflow_dialog.is_some() {
+            self.workflow_dialog.take_if(|d| !d.saving());
         } else if let Some(dialog) = &mut self.convert_dialog {
             if !dialog.dismiss_prompt() && !dialog.busy() {
                 self.convert_dialog = None;
@@ -1188,22 +1195,19 @@ impl eframe::App for Viewer {
         if let Some(sample) = self.memory_monitor.take() {
             self.apply_memory_sample(sample);
         }
-        // Keep the last known monitor if the OS temporarily cannot report it.
-        // Never fall back to window geometry, which would change page grouping
-        // when resizing, pinning chrome, or entering full screen.
-        if let Some(size) = ctx
+        // UIKit can report portrait monitor dimensions even after rotating the window.
+        // Use the same geometry for orientation and for deciding which pages fit in a spread.
+        let viewport = self.mobile_viewport.unwrap_or_else(|| ctx.viewport_rect());
+        if crate::app::is_mobile() {
+            self.layout_monitor = self.unobstructed_rect(viewport).size();
+        } else if let Some(size) = ctx
             .input(|i| i.viewport().monitor_size)
             .filter(|size| size.is_finite() && size.x > 0. && size.y > 0.)
         {
             self.layout_monitor = size;
         }
-        // Mobile follows the current app window, including tablet rotation and
-        // split-screen resizing. Desktops follow the monitor so that resizing
-        // the window does not toggle the spread.
-        let display = if crate::app::is_mobile() || self.layout_monitor == Vec2::ZERO {
-            self.mobile_viewport
-                .unwrap_or_else(|| ctx.viewport_rect())
-                .size()
+        let display = if self.layout_monitor == Vec2::ZERO {
+            viewport.size()
         } else {
             self.layout_monitor
         };
@@ -1442,11 +1446,16 @@ fn is_layout_command(id: &str) -> bool {
 // A page limited by the width of half the monitor gets the whole canvas.
 // Only the aspect ratio matters, so OS/UI scaling does not affect grouping.
 fn width_limited(size: [u32; 2], monitor: Vec2) -> bool {
-    size[0] > 0
-        && size[1] > 0
-        && monitor.x > 0.
-        && monitor.y > 0.
-        && size[0] as f64 * monitor.y as f64 * 2. >= size[1] as f64 * monitor.x as f64
+    if size.contains(&0) || monitor.x <= 0. || monitor.y <= 0. {
+        return false;
+    }
+    let pair_width = size[0] as f64 * 2. * monitor.y as f64;
+    let available_width = size[1] as f64 * monitor.x as f64;
+    if crate::app::is_mobile() {
+        pair_width > available_width
+    } else {
+        pair_width >= available_width
+    }
 }
 
 fn adaptive_focus_span(

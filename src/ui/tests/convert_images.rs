@@ -85,6 +85,9 @@ fn convert_images_from_window_preserves_originals_and_continues_after_errors() {
         window.app.launched_folders.as_deref(),
         Some(std::slice::from_ref(&dir))
     );
+    window.draw(Some(Key::Escape));
+    press_undo(&mut window);
+    window.wait_for("There are no images to restore.");
     assert!(dir.join("01 Alpine Light.jpg").is_dir());
     assert_eq!(
         std::fs::read(dir.join("01 Alpine Light.png")).unwrap(),

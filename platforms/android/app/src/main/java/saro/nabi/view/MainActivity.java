@@ -3,6 +3,7 @@ package saro.nabi.view;
 
 import android.app.NativeActivity;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
@@ -582,6 +583,7 @@ public final class MainActivity extends NativeActivity {
     }
     private static final int PICK_OUTPUT = 106;
     private String outputSourceId;
+    private boolean rememberOutputWrite;
     private native void nativeOutputFolder(String json);
 
     private Uri sourceDirectory(String sourceId) {
@@ -597,7 +599,7 @@ public final class MainActivity extends NativeActivity {
         } catch (Exception unavailable) { return null; }
     }
 
-    public void pickOutputFolder(String sourceId, boolean prompt) {
+    public void pickOutputFolder(String sourceId, boolean prompt, boolean rememberWrite) {
         if (!prompt) {
             imports.execute(() -> outputSelection(sourceDirectory(sourceId), sourceId, false));
             return;
@@ -607,6 +609,7 @@ public final class MainActivity extends NativeActivity {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             outputSourceId = sourceId;
+            rememberOutputWrite = rememberWrite;
             intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             Uri initial = sourceDirectory(sourceId);
             if (initial != null) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial);
@@ -674,7 +677,10 @@ public final class MainActivity extends NativeActivity {
                 while (cursor.moveToNext()) names.put(cursor.getString(0));
             }
             nativeOutputFolder(new JSONObject().put("id", id).put("same_source", sameSource).put("token", directory.toString())
-                .put("label", displayName(directory, false)).put("names", names).toString());
+                .put("label", displayName(directory, false))
+                .put("display_path", "com.android.externalstorage.documents".equals(directory.getAuthority())
+                    ? DocumentsContract.getDocumentId(directory) : displayName(directory, false))
+                .put("names", names).toString());
         } catch (Exception error) { nativeOutputFolder(null); }
     }
 
@@ -684,11 +690,22 @@ public final class MainActivity extends NativeActivity {
         Uri created = null;
         try {
             JSONArray args = new JSONArray(json);
-            Uri parent = Uri.parse(args.getString(0));
-            created = DocumentsContract.createDocument(getContentResolver(), parent, args.getString(3), args.getString(2));
+            boolean downloads = "downloads".equals(args.getString(0));
+            if (downloads) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, args.getString(2));
+                values.put(MediaStore.MediaColumns.MIME_TYPE, args.getString(3));
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                created = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            } else {
+                Uri parent = Uri.parse(args.getString(0));
+                created = DocumentsContract.createDocument(getContentResolver(), parent, args.getString(3), args.getString(2));
+            }
             if (created == null) return -1;
             if (!args.getString(2).equals(displayName(created, false))) {
-                return DocumentsContract.deleteDocument(getContentResolver(), created) ? 1 : -1;
+                deleteOutput(created, downloads);
+                return 1;
             }
             try (InputStream in = new FileInputStream(args.getString(1));
                  OutputStream out = getContentResolver().openOutputStream(created, "w")) {
@@ -696,11 +713,23 @@ public final class MainActivity extends NativeActivity {
                 byte[] bytes = new byte[65536];
                 for (int n; (n=in.read(bytes)) != -1;) out.write(bytes,0,n);
             }
+            if (downloads) {
+                ContentValues complete = new ContentValues();
+                complete.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                if (getContentResolver().update(created, complete, null, null) != 1)
+                    throw new java.io.IOException("Could not publish download");
+            }
             return 0;
         } catch (Exception error) {
-            if (created != null) try { DocumentsContract.deleteDocument(getContentResolver(), created); } catch (Exception ignored) {}
+            if (created != null) try { deleteOutput(created, MediaStore.AUTHORITY.equals(created.getAuthority())); } catch (Exception ignored) {}
             return -1;
         }
+    }
+
+    private void deleteOutput(Uri uri, boolean downloads) throws java.io.IOException {
+        boolean deleted = downloads ? getContentResolver().delete(uri, null, null) == 1
+            : DocumentsContract.deleteDocument(getContentResolver(), uri);
+        if (!deleted) throw new java.io.IOException("Could not remove incomplete output");
     }
 
     public void exportSettings(String path) {
@@ -748,9 +777,13 @@ public final class MainActivity extends NativeActivity {
                     if (picked == null) { nativeOutputFolder(null); return; }
                     Uri dir = DocumentsContract.buildDocumentUriUsingTree(picked, DocumentsContract.getTreeDocumentId(picked));
                     boolean same = containsSource(dir, outputSourceId);
+                    if (rememberOutputWrite) {
+                        getContentResolver().takePersistableUriPermission(picked, data.getFlags()
+                            & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+                    }
                     String id = rememberSource(java.util.Collections.singletonList(picked), true, data.getFlags());
                     outputSelection(dir, id, same);
-                } finally { finishPickerWorker(); }
+                } catch (SecurityException unavailable) { nativeOutputFolder(null); } finally { finishPickerWorker(); }
             });
             return;
         }

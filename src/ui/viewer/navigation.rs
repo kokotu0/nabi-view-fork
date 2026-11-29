@@ -216,6 +216,7 @@ impl Viewer {
         self.move_dialog = None;
         self.rename_dialog = None;
         self.convert_dialog = None;
+        self.workflow_dialog = None;
     }
 
     /// The saved spread applies only while the display is in landscape.

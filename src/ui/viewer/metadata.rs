@@ -1,7 +1,7 @@
 //! The inspector starts at most one reader. Navigation supersedes its target and
 //! never makes the frame wait for that read to finish. Spread pages have
 //! independent reports and controls, sharing the same single-reader budget.
-use crate::core::metadata::{self, Metadata};
+use crate::core::metadata::{self, Metadata, workflow};
 use eframe::egui::{self, Color32, FontId, Rect, Response, Sense, Ui};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,12 @@ const MATCH_BACKGROUND: Color32 = Color32::from_rgba_premultiplied(150, 112, 0, 
 
 struct Pending {
     generation: u64,
-    receiver: Receiver<Report>,
+    receiver: Receiver<Result<Scan, String>>,
+}
+
+struct Scan {
+    workflow: Option<workflow::Extraction>,
+    prepared: Option<PreparedMetadata>,
 }
 
 #[derive(Default)]
@@ -96,22 +101,31 @@ impl Inspector {
         }
     }
 
-    pub fn show(&mut self, parent: &mut Ui, rects: &[Rect], paths: &[&Path]) -> bool {
-        if !self.open {
-            return false;
-        }
+    pub fn workflow(&self, path: &Path) -> Option<&workflow::Extraction> {
+        self.pages
+            .iter()
+            .find(|p| p.target.as_deref() == Some(path))?
+            .workflow
+            .as_ref()
+    }
+
+    pub fn observe(&mut self, ctx: &egui::Context, paths: &[&Path]) {
         for (index, page) in self.pages.iter_mut().enumerate() {
             page.set_target(paths.get(index).copied());
         }
-        // A superseded read must finish before another parser is started.
-        if self.pages.iter().all(|page| page.pending.is_none())
-            && let Some(page) = self
-                .pages
-                .iter_mut()
-                .find(|page| page.target.is_some() && page.report.is_none())
+        if self.pages.iter().all(|p| p.pending.is_none())
+            && let Some(page) = self.pages.iter_mut().find(|page| {
+                page.report.is_none()
+                    && page.target.as_deref().is_some_and(|path| {
+                        self.open || (!page.scanned && available_for_workflow(path))
+                    })
+            })
         {
-            page.request(parent.ctx());
+            page.request(ctx, self.open);
         }
+    }
+
+    pub fn show(&mut self, parent: &mut Ui, rects: &[Rect]) -> bool {
         let mut copied = false;
         for (index, (page, &rect)) in self.pages.iter_mut().zip(rects).enumerate() {
             copied |= page.show(parent, rect, index);
@@ -126,6 +140,8 @@ struct PageInspector {
     generation: u64,
     pending: Option<Pending>,
     report: Option<Report>,
+    scanned: bool,
+    workflow: Option<workflow::Extraction>,
     row_heights: HashMap<(usize, usize), f32>,
     layout_width: f32,
     layout_scale: f32,
@@ -135,6 +151,29 @@ struct PageInspector {
     filter: String,
     // Rows matching `filter` for the current report, rebuilt when either changes.
     filtered: Option<(String, Vec<Row>)>,
+}
+
+// A cached preview must never fetch a provider original just to populate chrome.
+// Opening the full inspector explicitly requests original metadata.
+fn available_for_workflow(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if ![
+        "png", "apng", "webp", "avif", "avifs", "jpg", "jpeg", "jpe", "tif", "tiff",
+    ]
+    .iter()
+    .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+    {
+        return false;
+    }
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    if crate::core::documents::deferred_stamp(path).is_some()
+        && crate::core::documents::deferred_size(path).is_none()
+    {
+        return false;
+    }
+    true
 }
 
 fn filter_id(index: usize) -> egui::Id {
@@ -147,6 +186,8 @@ impl PageInspector {
             self.target = path.map(Path::to_owned);
             self.generation = self.generation.wrapping_add(1);
             self.report = None;
+            self.scanned = false;
+            self.workflow = None;
             self.filtered = None;
             self.row_heights.clear();
             self.copied_at.clear();
@@ -165,12 +206,19 @@ impl PageInspector {
         if job.generation == self.generation {
             self.row_heights.clear();
             self.filtered = None;
-            self.report = Some(result);
+            self.scanned = true;
+            match result {
+                Ok(scan) => {
+                    self.workflow = scan.workflow;
+                    self.report = scan.prepared.map(Ok);
+                }
+                Err(error) => self.report = Some(Err(error)),
+            }
         }
         self.pending = None;
     }
 
-    fn request(&mut self, ctx: &egui::Context) {
+    fn request(&mut self, ctx: &egui::Context, full: bool) {
         if self.pending.is_some() || self.report.is_some() {
             return;
         }
@@ -182,7 +230,10 @@ impl PageInspector {
         match std::thread::Builder::new()
             .name("metadata-inspector".into())
             .spawn(move || {
-                let _ = sender.send(metadata::read(&target).map(PreparedMetadata::new));
+                let _ = sender.send(metadata::read(&target).map(|metadata| Scan {
+                    workflow: workflow::extract(&metadata),
+                    prepared: full.then(|| PreparedMetadata::new(metadata)),
+                }));
                 context.request_repaint();
             }) {
             Ok(_) => {

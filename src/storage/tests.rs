@@ -2092,6 +2092,7 @@ fn mouse_gestures_default_for_old_files_and_repair_unknown_values_per_gesture() 
         (
             defaults.wheel.as_str(),
             defaults.primary_wheel.as_str(),
+            defaults.shift_wheel.as_str(),
             defaults.right_click.as_str(),
             defaults.middle_click.as_str(),
             defaults.double_click.as_str(),
@@ -2102,7 +2103,8 @@ fn mouse_gestures_default_for_old_files_and_repair_unknown_values_per_gesture() 
         ),
         (
             "zoom",
-            "none",
+            "page",
+            "select-page",
             "open",
             "menu",
             "fullscreen",
@@ -2145,6 +2147,18 @@ fn mouse_gestures_default_for_old_files_and_repair_unknown_values_per_gesture() 
             ..defaults.clone()
         }
     );
+
+    for (legacy, expected) in [("none", "page"), ("zoom", "zoom")] {
+        old["mouse"]["primary_wheel"] = legacy.into();
+        std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+        let loaded = store.load().unwrap().mouse;
+        assert_eq!(loaded.primary_wheel, expected);
+        assert_eq!(loaded.shift_wheel, "select-page");
+    }
+    old["mouse"]["shift_wheel"] = "select-page".into();
+    old["mouse"]["primary_wheel"] = "none".into();
+    std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(store.load().unwrap().mouse.primary_wheel, "none");
 
     let mut invalid = Settings::default();
     invalid.mouse.double_click = "bogus".into();

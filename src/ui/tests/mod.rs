@@ -622,6 +622,21 @@ fn settle_checks(window: &mut TestWindow) {
     window.draw(None);
 }
 
+fn press_undo(window: &mut TestWindow) {
+    let modifiers = egui::Modifiers {
+        command: true,
+        ctrl: !cfg!(target_os = "macos"),
+        mac_cmd: cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    window.draw_events(
+        [true, false]
+            .map(|pressed| key_event(Key::Z, pressed, false, modifiers))
+            .into(),
+        modifiers,
+    );
+}
+
 fn shift_navigation(window: &mut TestWindow, key: Key) -> String {
     let modifiers = egui::Modifiers {
         shift: true,

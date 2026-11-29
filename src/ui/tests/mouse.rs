@@ -121,6 +121,12 @@ fn mouse_section_sits_above_shortcuts_and_saves_each_gesture() {
     for label in [
         tr("mouse-wheel").to_owned(),
         format!("{modifier} + {}", tr("mouse-wheel")),
+        format!(
+            "{} + {}",
+            crate::core::commands::shortcut_label("Shift"),
+            tr("mouse-wheel")
+        ),
+        tr("select-and-turn-pages").into(),
         format!("{modifier} + {}", tr("mouse-drag")),
         tr("reverse-wheel-direction").into(),
         tr("zoom").into(),
@@ -140,6 +146,9 @@ fn mouse_section_sits_above_shortcuts_and_saves_each_gesture() {
     choose_shortcut_action(&mut window, tr("open"), tr("no-action"));
     assert_eq!(saved_viewer_settings(&window).mouse.right_click, "none");
 
+    let drag = window.label_position(tr("move-window"));
+    window.pointer(drag.x, drag.y);
+    wheel(&mut window, -240., egui::Modifiers::NONE);
     window.click(window.label_position(tr("restore-default")));
     assert_eq!(
         saved_viewer_settings(&window).mouse,
@@ -167,6 +176,43 @@ fn phones_have_no_mouse_section() {
     assert!(label(&window, tr("keyboard-shortcuts")));
     assert!(label(&window, tr("touch")));
     assert!(!label(&window, tr("mouse")));
+}
+
+#[test]
+fn default_modified_wheels_turn_pages_and_extend_or_shrink_selection() {
+    let mut window = viewer(MouseSettings::default());
+    for primary in [
+        CTRL,
+        egui::Modifiers {
+            mac_cmd: true,
+            command: true,
+            ..Default::default()
+        },
+    ] {
+        wheel(&mut window, -1., primary);
+        assert!(window.draw(None).0.contains("(2/5)"));
+        wheel(&mut window, 1., primary);
+        assert!(window.draw(None).0.contains("(1/5)"));
+    }
+    assert!(checked_sample_pages(&window).is_empty());
+    for (delta, expected) in [(-1., vec![1, 2]), (-1., vec![1, 2, 3]), (1., vec![1, 2])] {
+        wheel(&mut window, delta, egui::Modifiers::SHIFT);
+        settle_checks(&mut window);
+        assert_eq!(checked_sample_pages(&window), expected);
+    }
+    // Shift-scroll may arrive as a horizontal wheel event on macOS.
+    window.draw_events(
+        vec![Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(1., 0.),
+            modifiers: egui::Modifiers::SHIFT,
+        }],
+        egui::Modifiers::NONE,
+    );
+    settle_checks(&mut window);
+    assert_eq!(checked_sample_pages(&window), [1]);
 }
 
 #[test]
@@ -225,12 +271,9 @@ fn drag_modes_can_be_swapped_or_disabled() {
 }
 
 #[test]
-fn default_gestures_zoom_and_pan_and_ignore_the_modifier() {
+fn default_wheel_zooms_and_only_plain_drag_pans() {
     let mut window = viewer(MouseSettings::default());
     let before = window.photo_rects();
-    wheel(&mut window, 1., CTRL);
-    assert!(window.draw(None).0.contains("(1/5)"));
-    assert_eq!(window.photo_rects(), before, "Modified wheel did something");
     wheel(&mut window, 1., egui::Modifiers::NONE);
     assert!(window.draw(None).0.contains("(1/5)"));
     assert!(window.photo_rects().1.width() > before.1.width());

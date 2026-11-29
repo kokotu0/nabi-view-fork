@@ -170,7 +170,7 @@ pub(super) fn paint(
                 stroke,
             ));
         }
-        "folder" | "move-browse" | "library-folder" => {
+        "folder" | "workflow-browse" | "move-browse" | "library-folder" => {
             painter.add(egui::Shape::closed_line(
                 vec![
                     point(-10., -7.),
@@ -183,6 +183,14 @@ pub(super) fn paint(
                 stroke,
             ));
             line(point(-10., -1.), point(10., -1.));
+        }
+        "workflow-save" => {
+            line(point(0., -9.), point(0., 4.));
+            line(point(-5., -1.), point(0., 4.));
+            line(point(0., 4.), point(5., -1.));
+            line(point(-9., 4.), point(-9., 9.));
+            line(point(-9., 9.), point(9., 9.));
+            line(point(9., 9.), point(9., 4.));
         }
         "bookmark" => {
             painter.add(egui::Shape::closed_line(
@@ -234,6 +242,21 @@ pub(super) fn paint(
                 line(point(-3., 2.), point(3., 2.));
                 line(point(0., -1.), point(0., 5.));
             }
+        }
+        "ai-workflow" => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(22., 18.)),
+                4.,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                c,
+                egui::Align2::CENTER_CENTER,
+                "AI",
+                egui::FontId::proportional(13.),
+                color,
+            );
         }
         "metadata" => {
             painter.circle_stroke(c, 9., stroke);
@@ -533,8 +556,15 @@ pub(super) fn paint(
             painter.add(egui::Shape::closed_line(teeth, stroke));
             painter.circle_stroke(c, 3., stroke);
         }
-        "close" | "convert-close" | "settings-close" | "menu-close" | "library-close"
-        | "move-close" | "normalize-names-close" | "close-window" => {
+        "close"
+        | "workflow-close"
+        | "convert-close"
+        | "settings-close"
+        | "menu-close"
+        | "library-close"
+        | "move-close"
+        | "normalize-names-close"
+        | "close-window" => {
             line(point(-6., -6.), point(6., 6.));
             line(point(-6., 6.), point(6., -6.));
         }

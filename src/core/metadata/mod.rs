@@ -1,6 +1,7 @@
 //! Read-only metadata inspection. PNG chunk layouts follow https://www.w3.org/TR/png-3/.
 pub(crate) mod tags;
 pub(crate) mod tree;
+pub(crate) mod workflow;
 use flate2::{Crc, read::ZlibDecoder};
 use std::{
     fs::{self, File},
@@ -21,6 +22,7 @@ const PNG_CHUNK_COUNT: usize = 65536;
 pub struct Metadata {
     pub fields: Vec<(String, String)>,
     pub warnings: Vec<String>,
+    damaged_workflow: bool,
     retained: usize,
     inflated: usize,
 }
@@ -52,6 +54,7 @@ impl Metadata {
         }
         let budget = FIELD_LIMIT.min(available - key.len());
         if value.len() > budget {
+            self.damaged_workflow |= workflow::is_field(&key, &value);
             truncate(&mut value, budget);
             self.warn(format!(
                 "Value truncated: {key} (field limit 2 MiB, report limit 8 MiB)."
@@ -224,7 +227,10 @@ fn png<R: BufRead + Seek>(mut reader: R, size: u64, out: &mut Metadata) -> Resul
             let mut actual = Crc::new();
             actual.update(kind);
             actual.update(&data);
+            let workflow_chunk =
+                matches!(kind, b"tEXt" | b"zTXt" | b"iTXt") && data.starts_with(b"workflow\0");
             if actual.sum() != u32be(&crc) {
+                out.damaged_workflow |= workflow_chunk;
                 out.warn(format!("{name} at byte {offset} has a CRC mismatch."));
             }
             if kind == b"IEND" {
@@ -246,8 +252,15 @@ fn png<R: BufRead + Seek>(mut reader: R, size: u64, out: &mut Metadata) -> Resul
             if out.retained >= REPORT_LIMIT || out.fields.len() >= FIELD_COUNT {
                 return Err("Report limit reached. Additional chunks were omitted.".into());
             }
+            let start = out.fields.len();
             if let Err(e) = png_field(kind, &data, out) {
+                out.damaged_workflow |= workflow_chunk;
                 out.warn(format!("{name} at byte {offset}: {e}"));
+            }
+            if kind == b"eXIf" && actual.sum() != u32be(&crc) {
+                out.damaged_workflow |= out.fields[start..]
+                    .iter()
+                    .any(|(k, v)| workflow::is_field(k, v));
             }
         }
         offset = next;
@@ -286,6 +299,7 @@ fn inflate(data: &[u8], limit: usize, label: &str, out: &mut Metadata) -> Result
     out.inflated += decoded.len();
     result.map_err(|e| format!("invalid zlib stream: {e}"))?;
     if decoded.len() > limit {
+        out.damaged_workflow |= workflow::is_field(label, "");
         decoded.truncate(limit);
         out.warn(format!(
             "{label}: decompressed value truncated to {limit} bytes."
@@ -341,6 +355,7 @@ fn png_text(kind: &[u8; 4], data: &[u8], out: &mut Metadata) -> Result<(), Strin
     };
     let value = String::from_utf8_lossy(payload);
     if matches!(value, std::borrow::Cow::Owned(_)) {
+        out.damaged_workflow |= workflow::is_field(&label, "");
         out.warn(format!(
             "{label} contains invalid or truncated UTF-8; replacement characters are shown."
         ));

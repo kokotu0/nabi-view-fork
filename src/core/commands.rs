@@ -6,6 +6,7 @@ use crate::{
 use std::collections::HashMap;
 pub(crate) const COMMANDS: &[(&str, &str, &str)] = &[
     ("metadata", "image-metadata", "Tab"),
+    ("ai-workflow", "ai-info", ""),
     ("new-window", "new-window", ""),
     ("close-window", "close-window", "Primary+W"),
     ("close-all", "close-all-windows", "Primary+Q"),

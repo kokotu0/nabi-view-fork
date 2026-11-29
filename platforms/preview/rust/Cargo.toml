@@ -1,6 +1,6 @@
 [package]
 name = "nabi-preview"
-version = "1.3.0"
+version = "1.3.2"
 edition = "2024"
 license = "MIT"
 publish = false

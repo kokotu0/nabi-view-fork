@@ -194,7 +194,7 @@ static char nabi_geometry_observation;
 @end
 
 @implementation NabiWindowModeObserver
-- (void)updateConstraints {
+- (void)publishReservedRegions {
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
     if (@available(iOS 27.1, *)) {
         // UIKit tracks these reads during updateConstraints and invalidates
@@ -213,6 +213,9 @@ static char nabi_geometry_observation;
         nabi_mobile_reserved_regions_changed(bounds.bytes, bounds.length / (4 * sizeof(float)));
     }
 #endif
+}
+- (void)updateConstraints {
+    [self publishReservedRegions];
     [super updateConstraints];
 }
 - (void)updateSceneObservation {
@@ -357,10 +360,15 @@ void nabi_ios_set_toolbar_items(const unsigned char *bytes, size_t length) {
     NSMutableArray *items = [NSMutableArray arrayWithCapacity:rows.count];
     for (NSDictionary *row in rows) {
         NSString *command = row[@"id"];
-        UIImage *image = [UIImage systemImageNamed:symbols[row[@"icon"]]];
+        BOOL aiWorkflow = [command isEqualToString:@"ai-workflow"];
+        UIImage *image = aiWorkflow ? nil : [UIImage systemImageNamed:symbols[row[@"icon"]]];
         UIAction *action = [UIAction actionWithTitle:row[@"title"] image:image identifier:nil
             handler:^(__unused UIAction *sender) { nabi_ios_toolbar_action(command.UTF8String); }];
         UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithPrimaryAction:action];
+        if (aiWorkflow) {
+            item.title = @"AI";
+            item.accessibilityLabel = row[@"title"];
+        }
         item.enabled = [row[@"enabled"] boolValue];
         item.selected = [row[@"active"] boolValue];
         item.accessibilityIdentifier = command;
@@ -379,6 +387,8 @@ static void nabi_schedule_window_mode_refresh(void) {
         UIWindow *window = nabi_window();
         nabi_refresh_toolbar_host(window);
         nabi_track_window(window);
+        // Rotation changes window coordinates even when the reserved region itself is unchanged.
+        if (window) [nabi_window_observer publishReservedRegions];
         nabi_publish_window_mode(window);
     });
 }
@@ -1189,7 +1199,7 @@ static void nabi_output_directory(NSURL *folder, NSString *knownID, NSString *in
     NSString *sourceID = knownID ?: nabi_save_source(@[folder], YES, nil);
     if (!sourceID) { nabi_output_selection(NULL, 0); return; }
     NSDictionary *selection = @{@"id":sourceID, @"same_source":@(nabi_contains_source(folder, inputID)), @"token":[bookmark base64EncodedStringWithOptions:0],
-        @"label":folder.lastPathComponent, @"names":names};
+        @"label":folder.lastPathComponent, @"display_path":folder.path, @"names":names};
     NSData *data = [NSJSONSerialization dataWithJSONObject:selection options:0 error:NULL];
     NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     NSData *utf16 = [json dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
@@ -1210,7 +1220,7 @@ static void nabi_output_directory(NSURL *folder, NSString *knownID, NSString *in
 }
 @end
 
-bool nabi_pick_output_folder(const unsigned char *source, size_t length, bool prompt) {
+bool nabi_pick_output_folder(const unsigned char *source, size_t length, bool prompt, __unused bool rememberWrite) {
     NSString *identifier = [[NSString alloc] initWithBytes:source length:length encoding:NSUTF8StringEncoding];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *initial = nabi_output_source(identifier);
@@ -1235,8 +1245,15 @@ int nabi_store_output_json(const unsigned short *text,int length) {
         NSString *json=[[NSString alloc] initWithCharacters:text length:length];
         NSArray *args=[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
         if (args.count!=4) return -1;
-        NSData *bookmark=[[NSData alloc] initWithBase64EncodedString:args[0] options:0];
-        NSURL *folder=[NSURL URLByResolvingBookmarkData:bookmark options:0 relativeToURL:nil bookmarkDataIsStale:NULL error:NULL];
+        NSURL *folder = nil;
+        if ([args[0] isEqualToString:@"downloads"]) {
+            NSURL *documents = [[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask] firstObject];
+            folder = [documents URLByAppendingPathComponent:@"Downloads" isDirectory:YES];
+            if (!folder || ![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL]) return -1;
+        } else {
+            NSData *bookmark = [[NSData alloc] initWithBase64EncodedString:args[0] options:0];
+            folder = [NSURL URLByResolvingBookmarkData:bookmark options:0 relativeToURL:nil bookmarkDataIsStale:NULL error:NULL];
+        }
         if (!folder) return -1;
         BOOL access=[folder startAccessingSecurityScopedResource];
         NSURL *url=[folder URLByAppendingPathComponent:args[2] isDirectory:NO];

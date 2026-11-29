@@ -360,19 +360,22 @@ impl Viewer {
                 }
                 let overlays = self.metadata_overlays(canvas);
                 let reading = self.reading_metadata(ctx, &overlays);
-                if self.inspector.open
-                    && !self.transition_waiting
+                if !self.transition_waiting
                     && !self.settings_open
                     && !source_refreshing
+                    && (self.inspector.open || !pending)
                 {
                     let visible: Vec<_> = ids.iter().map(|&i| self.files[i].as_path()).collect();
-                    self.inspector.configure(
-                        self.settings.metadata_font_size,
-                        self.settings.reduce_motion,
-                    );
-                    let copied = self.inspector.show(ui, &overlays, &visible);
-                    if copied {
-                        self.show_toast(ctx, tr("copied"));
+                    self.inspector.observe(ctx, &visible);
+                    if self.inspector.open {
+                        self.inspector.configure(
+                            self.settings.metadata_font_size,
+                            self.settings.reduce_motion,
+                        );
+                        let copied = self.inspector.show(ui, &overlays);
+                        if copied {
+                            self.show_toast(ctx, tr("copied"));
+                        }
                     }
                 }
                 if crate::app::is_mobile() {
@@ -401,19 +404,36 @@ impl Viewer {
                             match event {
                                 egui::Event::MouseWheel {
                                     delta, modifiers, ..
-                                } if delta.y.is_finite() && delta.y != 0. => {
+                                } => {
+                                    // Some platforms report Shift + vertical wheel on the X axis.
+                                    let scroll = if modifiers.shift && delta.y == 0. {
+                                        delta.x
+                                    } else {
+                                        delta.y
+                                    };
+                                    if !scroll.is_finite() || scroll == 0. {
+                                        continue;
+                                    }
                                     let mouse = &self.settings.mouse;
                                     let action = if modifiers.ctrl || modifiers.command {
                                         &mouse.primary_wheel
+                                    } else if modifiers.shift {
+                                        &mouse.shift_wheel
                                     } else {
                                         &mouse.wheel
                                     };
-                                    let up = (delta.y > 0.) != mouse.reverse_wheel;
+                                    let up = (scroll > 0.) != mouse.reverse_wheel;
                                     match action.as_str() {
                                         "zoom" if !stopped_at_actual => {
                                             stopped_at_actual = self.wheel_zoom(ctx, up);
                                         }
                                         "page" => self.move_page(ctx, !up),
+                                        "select-page" => {
+                                            self.run(
+                                                if up { "check-prev" } else { "check-next" },
+                                                ctx,
+                                            );
+                                        }
                                         _ => {}
                                     }
                                 }

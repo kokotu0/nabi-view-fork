@@ -121,6 +121,8 @@ fn rename_tabs_accumulate_changes_and_commit_the_shared_preview() {
     window.click(window.label_position("Close"));
     window.reveal_controls();
     window.wait_for("Final_0002.png");
+    press_undo(&mut window);
+    window.wait_for("There are no images to restore.");
     for (index, (name, bytes)) in before.iter().enumerate() {
         assert!(!source.join(name).exists());
         assert_eq!(

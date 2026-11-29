@@ -425,6 +425,9 @@ impl Viewer {
                             // zooms instead. Narrow phones scroll the row sideways.
                             egui::ScrollArea::horizontal()
                                 .id_salt("status-scroll")
+                                .scroll_bar_visibility(
+                                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                )
                                 .scroll_source(egui::scroll_area::ScrollSource::ALL)
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
@@ -506,6 +509,7 @@ impl Viewer {
                 ui.style_mut().interaction.selectable_labels = false;
                 egui::ScrollArea::vertical()
                     .id_salt("side-status-scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .scroll_source(egui::scroll_area::ScrollSource::ALL)
                     .min_scrolled_height(0.)
                     .auto_shrink([false, false])
@@ -539,7 +543,11 @@ impl Viewer {
         [
             if self.landscape { &["spread"][..] } else { &[] },
             &["random", "slideshow"],
-            &["reveal", "share", "metadata"],
+            if self.has_workflow() {
+                &["reveal", "share", "metadata", "ai-workflow"]
+            } else {
+                &["reveal", "share", "metadata"]
+            },
         ]
         .into_iter()
         .filter(|group| !group.is_empty())
@@ -754,6 +762,7 @@ impl Viewer {
                 );
                 let mut scroll = egui::ScrollArea::vertical()
                     .id_salt("side-thumbnail-scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .scroll_source(egui::scroll_area::ScrollSource::ALL)
                     .min_scrolled_height(0.)
                     .auto_shrink([false, false]);

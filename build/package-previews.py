@@ -67,6 +67,9 @@ def macos(app, target, no_build):
             shutil.copyfile(libraries[0], dylib)
         run(["install_name_tool", "-id", "@rpath/libnabi_preview.dylib", dylib])
         command = ["xcrun", "clang", "-fobjc-arc", "-fblocks", "-O2", "-mmacosx-version-min=11.0"]
+        symbol_dir = os.environ.get("NABI_MACOS_DSYM_DIR")
+        if symbol_dir:
+            command.append("-gline-tables-only")
         for item in targets:
             command += ["-arch", "arm64" if item.startswith("aarch64") else "x86_64"]
         command += [ROOT / "platforms/preview/macos/Preview.m", "-L" + str(frameworks), "-lnabi_preview",
@@ -75,6 +78,9 @@ def macos(app, target, no_build):
         if suffix == "thumbnail":
             command += ["-DNABI_THUMBNAIL=1"]
         run(command)
+        if symbol_dir:
+            # Darwin clang emits the dSYM while its temporary objects still exist.
+            shutil.move(str(binary) + ".dSYM", Path(symbol_dir) / (extension.name + ".dSYM"))
         attributes = {"QLSupportedContentTypes": [item[0] for item in TYPES]}
         if suffix == "thumbnail":
             attributes["QLThumbnailMinimumDimension"] = 0

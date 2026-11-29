@@ -192,6 +192,7 @@ impl Viewer {
         self.move_dialog.is_some()
             || self.rename_dialog.is_some()
             || self.convert_dialog.is_some()
+            || self.workflow_dialog.is_some()
             || self.archives.password_prompt_open()
     }
 

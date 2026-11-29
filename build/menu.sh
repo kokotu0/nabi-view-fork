@@ -33,7 +33,7 @@ Finished macOS DMGs: <Cargo target directory>/dist/NABI-View-macos-{arm64,x64,un
 Native builds require Rust, C/C++, CMake, Perl; x64 also requires NASM.
 Packaging requires Python 3.9+ (override with PYTHON=/path/to/python).
 Mac builds require macOS + Xcode tools; MSVC builds require Windows tools.
-DMG creation does not mount a disk image or automate Finder.
+On macOS, --full and --dmg-only open the finished DMG after verification.
 EOF
 }
 
@@ -127,9 +127,9 @@ if [ "$interactive" = true ]; then
     if [ -z "$action" ]; then
         printf '\n빌드 범위 (선택한 대상: %s)\n' "$selected_target"
         if [ "$is_mac" = true ]; then
-            printf '  1) 전체 빌드: 실행 파일 + .app + DMG (기본)\n'
+            printf '  1) 전체 빌드: 실행 파일 + .app + DMG 생성 후 열기 (기본)\n'
             printf '  2) 실행 파일만 빌드\n  3) 실행 파일 + .app 빌드\n'
-            printf '  4) 기존 실행 파일로 .app만 다시 만들기\n  5) 기존 .app으로 DMG만 만들기\n'
+            printf '  4) 기존 실행 파일로 .app만 다시 만들기\n  5) 기존 .app으로 DMG 생성 후 열기\n'
         else
             printf '  1) 전체 빌드: 실행 파일 + 배포 압축 파일 (기본)\n'
             printf '  2) 실행 파일만 빌드\n  3) 기존 실행 파일로 배포 압축 파일만 다시 만들기\n'

@@ -792,6 +792,7 @@ impl Viewer {
         let modified = |key| crate::i18n::format(key, &[("modifier", &modifier)]);
         let wheel = [
             ("page", tr("turn-pages").to_owned()),
+            ("select-page", tr("select-and-turn-pages").to_owned()),
             ("zoom", tr("zoom").to_owned()),
             (MOUSE_NONE, tr("no-action").to_owned()),
         ];
@@ -817,6 +818,16 @@ impl Viewer {
             &modified("modified-mouse-wheel"),
             "primary-wheel",
             &mut mouse.primary_wheel,
+            &wheel,
+        );
+        gesture_row(
+            ui,
+            &crate::i18n::format(
+                "modified-mouse-wheel",
+                &[("modifier", &shortcut_label("Shift"))],
+            ),
+            "shift-wheel",
+            &mut mouse.shift_wheel,
             &wheel,
         );
         settings_row(ui, tr("reverse-wheel-direction"), 32., |ui| {

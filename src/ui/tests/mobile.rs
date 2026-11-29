@@ -226,12 +226,80 @@ fn phone_rotation_preserves_manual_backing_pixel_zoom_page_and_checks() {
 }
 
 #[test]
-fn idle_thumbnail_scrollbar_is_visible_only_when_the_rail_overflows() {
+fn phone_rotation_fits_spreads_before_reserving_chrome() {
+    let _phone = PhonePreview::enter();
+    let images = tempfile::tempdir().unwrap();
+    // Two pages fit exactly at full height. With the rails visible they must shrink.
+    for name in ["1.png", "2.png"] {
+        image::RgbImage::new(750, 764)
+            .save(images.path().join(name))
+            .unwrap();
+    }
+    let mut window = TestWindow::open_with_settings(
+        Some(images.path().join("1.png")),
+        &crate::core::settings::Settings {
+            spread: true,
+            ..Default::default()
+        },
+    );
+    window.monitor_size = Some(egui::vec2(402., 874.));
+    window.screen_size = egui::vec2(402., 778.);
+    window.wait_for("(1/2)");
+    window.screen_size = egui::vec2(750., 382.);
+    window.wait_for("(1–2/2)");
+    window.time += 0.3;
+    settle_checks(&mut window);
+    // A transition can briefly paint the old single page while the second texture decodes.
+    let wait_for_pair = |window: &mut TestWindow, slot_width: f32| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            window.draw(None);
+            let widths: Vec<_> = window
+                .paint
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Mesh(m)
+                        if window.is_photo_texture(m.texture_id)
+                            && (s.clip_rect.width() - slot_width).abs() < 1. =>
+                    {
+                        Some(m.calc_bounds().width())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if widths.len() == 2 {
+                return widths;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Both spread pages should be painted"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let visible = wait_for_pair(&mut window, 297.);
+    let fullscreen = window.titlebar_icon("fullscreen").rect.center();
+    window.click(fullscreen);
+    let full = wait_for_pair(&mut window, 375.);
+    assert!(!window.titlebar_visible());
+    assert!(
+        full.iter()
+            .zip(visible)
+            .all(|(full, visible)| *full > visible)
+    );
+    window.click(egui::pos2(375., 191.));
+    window.wait_for("(1–2/2)");
+    window.screen_size = egui::vec2(402., 778.);
+    window.wait_for("(1/2)");
+}
+
+#[test]
+fn mobile_thumbnail_scrollbar_stays_hidden_even_when_the_rail_overflows() {
     let _phone = PhonePreview::enter();
     let mut window = TestWindow::sample();
     window.screen_size = egui::vec2(844., 230.);
     window.wait_for("(1/5)");
-    for (height, overflows) in [(230., true), (520., false)] {
+    for height in [230., 520.] {
         window.screen_size.y = height;
         window.draw(None);
         window.time += 1.;
@@ -244,7 +312,7 @@ fn idle_thumbnail_scrollbar_is_visible_only_when_the_rail_overflows() {
                     && (10. ..canvas.height() - 6.).contains(&r.rect.height())
                     && r.fill.r() > 0 && r.fill.a() > 0)
         });
-        assert_eq!(has_handle, overflows, "rail in a {height}-point window");
+        assert!(!has_handle, "rail in a {height}-point window");
     }
 }
 

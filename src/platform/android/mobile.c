@@ -265,14 +265,14 @@ static void output_folder(JNIEnv *env, jobject self, jstring json) {
     if (text) (*env)->ReleaseStringChars(env,json,text);
     leave_callback();
 }
-bool nabi_pick_output_folder(const unsigned char *id, size_t len, bool prompt) {
+bool nabi_pick_output_folder(const unsigned char *id, size_t len, bool prompt, bool remember_write) {
     bool attached; JNIEnv *env = environment(&attached);
     if (!env) return false;
     char source[65] = {0};
     if (len > 64) { release(attached); return false; }
     memcpy(source, id, len);
     jstring key = (*env)->NewStringUTF(env,source);
-    if (output_pick_method && key) (*env)->CallVoidMethod(env,activity,output_pick_method,key,(jboolean)prompt);
+    if (output_pick_method && key) (*env)->CallVoidMethod(env,activity,output_pick_method,key,(jboolean)prompt,(jboolean)remember_write);
     if (key) (*env)->DeleteLocalRef(env,key);
     bool ok = !clear_exception(env) && output_pick_method;
     release(attached); return ok;
@@ -322,7 +322,7 @@ void nabi_android_init(void *java_vm, void *native_activity) {
         {"nativeSupportsImage", "(Ljava/lang/String;)Z", (void *)supports_image},
     };
     (*env)->RegisterNatives(env, cls, methods, sizeof(methods) / sizeof(methods[0]));
-    output_pick_method = (*env)->GetMethodID(env,cls,"pickOutputFolder","(Ljava/lang/String;Z)V");
+    output_pick_method = (*env)->GetMethodID(env,cls,"pickOutputFolder","(Ljava/lang/String;ZZ)V");
     output_store_method = (*env)->GetMethodID(env,cls,"storeConverted","(Ljava/lang/String;)I");
     pick_method = (*env)->GetMethodID(env, cls, "pickImages", "()V");
     copy_method = (*env)->GetMethodID(env, cls, "copyText", "(Ljava/lang/String;)V");
