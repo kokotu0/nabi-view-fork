@@ -191,29 +191,94 @@ pub(crate) fn valid_name(path: &Path) -> bool {
             })
         })
 }
-fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+#[derive(Clone)]
+struct FileStamp {
+    metadata: fs::Metadata,
+    #[cfg(windows)]
+    id: Option<(u64, u128)>,
+}
+
+#[cfg(not(windows))]
+fn file_stamp(path: &Path) -> io::Result<FileStamp> {
+    Ok(FileStamp {
+        metadata: fs::symlink_metadata(path)?,
+    })
+}
+
+#[cfg(windows)]
+fn file_stamp(path: &Path) -> io::Result<FileStamp> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        },
+    };
+
+    let file = fs::File::options()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok(FileStamp { metadata, id: None });
+    }
+
+    // Windows can reuse the old destination's creation time after a rename.
+    let handle = HANDLE(file.as_raw_handle());
+    let mut info = FILE_ID_INFO::default();
+    let id = if unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileIdInfo,
+            (&mut info as *mut FILE_ID_INFO).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    }
+    .is_ok()
+    {
+        (
+            info.VolumeSerialNumber,
+            u128::from_le_bytes(info.FileId.Identifier),
+        )
+    } else {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(handle, &mut info) }
+            .map_err(|error| io::Error::from_raw_os_error((error.code().0 & 0xffff) as i32))?;
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        (u64::from(info.dwVolumeSerialNumber), u128::from(index))
+    };
+    Ok(FileStamp {
+        metadata,
+        id: Some(id),
+    })
+}
+
+fn same_file(a: &FileStamp, b: &FileStamp) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if a.dev() != b.dev() || a.ino() != b.ino() {
+        if a.metadata.dev() != b.metadata.dev() || a.metadata.ino() != b.metadata.ino() {
             return false;
         }
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        if a.creation_time() != b.creation_time() {
+        if a.id.is_none() || a.id != b.id {
             return false;
         }
     }
-    b.is_file() && a.len() == b.len() && a.modified().ok() == b.modified().ok()
+    b.metadata.is_file()
+        && a.metadata.len() == b.metadata.len()
+        && a.metadata.modified().ok() == b.metadata.modified().ok()
 }
 
 /// A checked preview keeps file identities so applying cannot rename a replacement file.
 #[derive(Clone)]
 pub(crate) struct CheckedPlan {
     pub plan: Plan,
-    metadata: Vec<fs::Metadata>,
+    metadata: Vec<FileStamp>,
     occupants: Vec<Option<usize>>,
 }
 
@@ -248,8 +313,8 @@ pub(crate) fn check(plan: Plan, baseline: Option<&CheckedPlan>) -> Result<Checke
         {
             return Err(Error::new(&entry.target, "rename-conflict"));
         }
-        let stamp = fs::symlink_metadata(&entry.source).map_err(|e| Error::io(&entry.source, e))?;
-        if !stamp.is_file() {
+        let stamp = file_stamp(&entry.source).map_err(|e| Error::io(&entry.source, e))?;
+        if !stamp.metadata.is_file() {
             return Err(Error::new(&entry.source, "rename-invalid-source"));
         }
         if let Some(before) = baseline
@@ -274,7 +339,7 @@ pub(crate) fn check(plan: Plan, baseline: Option<&CheckedPlan>) -> Result<Checke
         .enumerate()
         .filter(|(_, e)| e.source != e.target)
     {
-        match fs::symlink_metadata(&entry.target) {
+        match file_stamp(&entry.target) {
             Ok(stamp) => {
                 // Directory entries can be returned with a different case or Unicode
                 // spelling from the destination on normalization-insensitive volumes.
@@ -348,7 +413,7 @@ fn rename_with(
     let mut staging = None;
     let mut relocate = |i: usize, target: &Path| -> Result<(), Error> {
         let path = &current[i];
-        let stamp = fs::symlink_metadata(path).map_err(|e| Error::io(path, e))?;
+        let stamp = file_stamp(path).map_err(|e| Error::io(path, e))?;
         if !same_file(&checked.metadata[i], &stamp) {
             return Err(Error::new(path, "rename-source-changed"));
         }
@@ -391,7 +456,7 @@ fn rename_with(
         result.errors.push(error);
         for (i, previous) in journal.into_iter().rev() {
             let path = &current[i];
-            let restore = fs::symlink_metadata(path).and_then(|stamp| {
+            let restore = file_stamp(path).and_then(|stamp| {
                 if same_file(&checked.metadata[i], &stamp) {
                     move_file(path, &previous)
                 } else {
