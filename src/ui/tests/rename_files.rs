@@ -220,6 +220,7 @@ fn reset_clears_the_shared_preview_and_preserves_tab_inputs() {
     window.wait_for("Album_001.png");
     window.click(window.label_position("Reset"));
     window.wait_for("01 Alpine Light.png");
+    ready(&mut window);
     window.label_position(&folder_name);
     window.label_position("Album");
     window.click(window.label_position("Apply changes"));
