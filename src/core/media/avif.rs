@@ -152,6 +152,30 @@ pub(super) fn visit(
     Ok(count)
 }
 
+pub(super) fn export_frames(
+    data: &[u8],
+    emit: &mut super::convert::Emit<'_>,
+) -> super::convert::Result<()> {
+    let mut decoder = Decoder::new(data)?;
+    let count = decoder.frame_count()?;
+    let repetitions = decoder.state().repetitionCount;
+    let plays = match repetitions {
+        -1 => 0,
+        n if n >= 0 => n as u32 + 1,
+        _ => 1,
+    };
+    for _ in 0..count {
+        decoder.next()?;
+        let timing = decoder.state().imageTiming;
+        let delay = Duration::try_from_secs_f64(
+            timing.durationInTimescales as f64 / timing.timescale.max(1) as f64,
+        )
+        .map_err(|_| "Invalid AVIF frame duration")?;
+        emit(decoder.pixels(None, None)?.0, delay, plays, count > 1)?;
+    }
+    Ok(())
+}
+
 fn check_work(live: &dyn Fn() -> bool, started: Instant) -> Result<(), String> {
     if !live() {
         return Err("Cancelled".into());
@@ -382,6 +406,16 @@ impl<'input> Decoder<'input> {
         max_side: u32,
         region: Option<super::regions::Area>,
     ) -> Result<(egui::ColorImage, Option<color::HdrImage>, [u32; 2]), String> {
+        let (pixels, size) = self.pixels(Some(max_side), region)?;
+        let (display, hdr) = color::display(pixels);
+        Ok((display, hdr, size))
+    }
+
+    fn pixels(
+        &self,
+        max_side: Option<u32>,
+        region: Option<super::regions::Area>,
+    ) -> Result<(DynamicImage, [u32; 2]), String> {
         let [width, height] = self.dimensions()?;
         let crop = self.clean_aperture()?;
         let image = self.image()?;
@@ -440,11 +474,13 @@ impl<'input> Decoder<'input> {
             rgba = rgba.crop_imm(area.x, area.y, area.width, area.height);
         }
         let (w, h) = rgba.dimensions();
-        let [out_w, out_h] = if let Some(area) = region {
-            super::regions::output(area, max_side)
-        } else {
-            output_size(w, h, max_side)
-        };
+        let [out_w, out_h] = max_side.map_or([w, h], |max_side| {
+            if let Some(area) = region {
+                super::regions::output(area, max_side)
+            } else {
+                output_size(w, h, max_side)
+            }
+        });
         if [out_w, out_h] != [w, h] {
             rgba = rgba.thumbnail_exact(out_w, out_h);
         }
@@ -462,8 +498,7 @@ impl<'input> Decoder<'input> {
             };
             color::to_srgb(rgba, icc)?
         };
-        let (display, hdr) = color::display(rgba);
-        Ok((display, hdr, size))
+        Ok((rgba, size))
     }
 
     fn delay(&self) -> Result<Duration, String> {
@@ -508,13 +543,13 @@ fn orient(image: DynamicImage, angle: u8, mirror: Option<u8>) -> Result<DynamicI
     }
 }
 
-fn check(result: ffi::avifResult) -> Result<(), String> {
+pub(super) fn check(result: ffi::avifResult) -> Result<(), String> {
     if result == ffi::AVIF_RESULT_OK {
         return Ok(());
     }
     // SAFETY: libavif returns a static, NUL-terminated string for every result.
     let reason = unsafe { CStr::from_ptr(ffi::avifResultToString(result)) }.to_string_lossy();
-    Err(format!("AVIF decode failed: {reason}"))
+    Err(format!("AVIF codec failed: {reason}"))
 }
 
 #[cfg(test)]

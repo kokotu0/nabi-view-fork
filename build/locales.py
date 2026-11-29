@@ -6,6 +6,7 @@ import plistlib
 import re
 import subprocess
 from pathlib import Path
+from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -82,9 +83,33 @@ impl<'de> Deserialize<'de> for Language {
     xml = '<?xml version="1.0" encoding="utf-8"?>\n<locale-config xmlns:android="http://schemas.android.com/apk/res/android">\n'
     xml += ''.join(f'    <locale android:name="{e["code"]}" />\n' for e in entries) + '</locale-config>\n'
     yield ROOT / 'platforms/android/app/src/main/res/xml/locales_config.xml', xml.encode()
+    names = {e['code']: read_catalog(ROOT / f"locales/{e['code']}.json")['app-name'] for e in entries}
+    for code, name in names.items():
+        folder = 'values' if code == 'en' else 'values-b+' + code.replace('-', '+')
+        android_name = escape(name).replace("'", "\\'").replace('"', '\\"')
+        xml = f'<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="app_name">{android_name}</string>\n</resources>\n'
+        yield ROOT / 'platforms/android/app/src/main/res' / folder / 'app_name.xml', xml.encode()
+
+    desktop_names = [f"Name={names['en']}"]
+    appstream_names = [f"  <name>{escape(names['en'])}</name>"]
+    chinese_regions = {'zh-Hans': ['zh_CN', 'zh_SG'], 'zh-Hant': ['zh_TW', 'zh_HK', 'zh_MO']}
+    for code, name in names.items():
+        if code == 'en':
+            continue
+        for tag in chinese_regions.get(code, [code.replace('-', '_')]):
+            desktop_names.append(f"Name[{tag}]={name}")
+        appstream_names.append(f'  <name xml:lang="{code}">{escape(name)}</name>')
+    linux = ROOT / 'platforms/linux'
+    for path, pattern, lines in (
+        (linux / 'saro.nabi.view.desktop', r'^Name(?:\[[^\]]+\])?=.*\n', desktop_names),
+        (linux / 'saro.nabi.view.metainfo.xml', r'^  <name(?: xml:lang="[^"]+")?>.*</name>\n', appstream_names),
+    ):
+        text = path.read_text(encoding='utf-8')
+        text = re.sub('(?:' + pattern + ')+', '\n'.join(lines) + '\n', text, count=1, flags=re.M)
+        yield path, text.encode()
 
 
-def ios_resources(destination):
+def apple_resources(destination, ios):
     entries = json.loads((ROOT / 'locales/manifest.json').read_text(encoding='utf-8'))
     validate(entries)
     for entry in entries:
@@ -93,18 +118,21 @@ def ios_resources(destination):
         directory.mkdir(parents=True, exist_ok=True)
         # A strings table is a property-list dictionary; XML preserves every
         # script without hand-escaped Objective-C string literals.
-        (directory / 'InfoPlist.strings').write_bytes(plistlib.dumps({
-            'NSPhotoLibraryUsageDescription': catalog['photo-access-purpose'],
-        }))
+        values = dict.fromkeys(('CFBundleDisplayName', 'CFBundleName'), catalog['app-name'])
+        if ios:
+            values['NSPhotoLibraryUsageDescription'] = catalog['photo-access-purpose']
+        (directory / 'InfoPlist.strings').write_bytes(plistlib.dumps(values))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
-    parser.add_argument('--ios-resources', type=Path)
+    apple = parser.add_mutually_exclusive_group()
+    apple.add_argument('--ios-resources', type=Path)
+    apple.add_argument('--macos-resources', type=Path)
     args = parser.parse_args()
-    if args.ios_resources is not None:
-        ios_resources(args.ios_resources)
+    if args.ios_resources or args.macos_resources:
+        apple_resources(args.ios_resources or args.macos_resources, ios=bool(args.ios_resources))
         raise SystemExit(0)
     for path, data in generated():
         if args.check:

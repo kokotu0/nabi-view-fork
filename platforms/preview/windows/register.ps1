@@ -28,13 +28,13 @@ if ($Uninstall) {
     $previous=DefaultValue "$class\InprocServer32"
     if ($previous -and $previous -ne $dll) { throw 'Uninstall the previous preview registration before moving its files.' }
     New-Item -Path "$class\InprocServer32" -Force | Out-Null
-    Set-Item -LiteralPath $class -Value 'NABI VIEW preview'
+    Set-Item -LiteralPath $class -Value 'NABI View preview'
     Set-Item -LiteralPath "$class\InprocServer32" -Value $dll
     New-ItemProperty -LiteralPath "$class\InprocServer32" -Name ThreadingModel -Value Apartment -PropertyType String -Force | Out-Null
     # Windows' low-integrity preview surrogate. Do not opt out of isolation.
     New-ItemProperty -LiteralPath $class -Name AppID -Value '{6D2B5079-2F0B-48DD-AB7F-97CEC514D30B}' -PropertyType String -Force | Out-Null
     New-Item -Path $handlers -Force | Out-Null
-    New-ItemProperty -LiteralPath $handlers -Name $clsid -Value 'NABI VIEW preview' -PropertyType String -Force | Out-Null
+    New-ItemProperty -LiteralPath $handlers -Name $clsid -Value 'NABI View preview' -PropertyType String -Force | Out-Null
     foreach ($extension in $extensions) {
         foreach ($interface in $interfaces) {
             $path="$base\.$extension\shellex\$interface"

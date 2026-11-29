@@ -13,11 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 TYPES = [
     ("public.avif", "AVIF", ["avif"], "image/avif"),
     ("public.jpeg-xl", "JPEG XL", ["jxl"], "image/jxl"),
-    ("dev.nabi.qoi", "Quite OK Image", ["qoi"], "image/qoi"),
-    ("dev.nabi.openexr", "OpenEXR", ["exr"], "image/x-exr"),
-    ("dev.nabi.radiance", "Radiance HDR", ["hdr"], "image/vnd.radiance"),
+    ("saro.nabi.qoi", "Quite OK Image", ["qoi"], "image/qoi"),
+    ("saro.nabi.openexr", "OpenEXR", ["exr"], "image/x-exr"),
+    ("saro.nabi.radiance", "Radiance HDR", ["hdr"], "image/vnd.radiance"),
     ("com.microsoft.dds", "DirectDraw Surface", ["dds"], "image/vnd-ms.dds"),
-    ("dev.nabi.farbfeld", "farbfeld", ["ff"], "image/farbfeld"),
+    ("saro.nabi.farbfeld", "farbfeld", ["ff"], "image/farbfeld"),
 ]
 
 def run(args):
@@ -43,7 +43,7 @@ def macos(app, target, no_build):
     version = next(item["version"] for item in version if item["name"] == "nabi-view")
     app.mkdir(parents=True, exist_ok=True)
     info_path = app / "Contents/Info.plist"
-    info = plistlib.loads(info_path.read_bytes()) if info_path.exists() else {"CFBundleIdentifier": "dev.nabi.NabiView"}
+    info = plistlib.loads(info_path.read_bytes()) if info_path.exists() else {"CFBundleIdentifier": "saro.nabi.view"}
     declarations = [{"UTTypeIdentifier": uti, "UTTypeDescription": label,
                      "UTTypeConformsTo": ["public.image"],
                      "UTTypeTagSpecification": {"public.filename-extension": extensions, "public.mime-type": mime}}
@@ -80,7 +80,7 @@ def macos(app, target, no_build):
             attributes["QLThumbnailMinimumDimension"] = 0
         else:
             attributes["QLSupportsSearchableItems"] = False
-        plist = {"CFBundleExecutable": name, "CFBundleName": name, "CFBundleDisplayName": "NABI VIEW " + suffix,
+        plist = {"CFBundleExecutable": name, "CFBundleName": name, "CFBundleDisplayName": "NABI View " + suffix,
                  "CFBundleIdentifier": info["CFBundleIdentifier"] + "." + suffix,
                  "CFBundleInfoDictionaryVersion": "6.0", "CFBundlePackageType": "XPC!",
                  "CFBundleShortVersionString": version, "CFBundleVersion": info.get("CFBundleVersion", "1"),

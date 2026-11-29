@@ -2,10 +2,49 @@ use super::*;
 use crate::i18n::tr;
 
 #[test]
+fn escape_clears_multiple_checks_and_undo_replaces_later_checks() {
+    let mut window = TestWindow::sample();
+    window.reveal_controls();
+    window.wait_for("(1/5)");
+    shift_navigation(&mut window, Key::ArrowRight);
+    window.draw(Some(Key::Escape));
+    assert!(
+        !window
+            .viewport_commands
+            .contains(&egui::ViewportCommand::Close)
+    );
+    settle_checks(&mut window);
+    assert!(checked_sample_pages(&window).is_empty());
+    window.draw(Some(Key::ArrowRight));
+    window.draw(Some(Key::Space));
+    let ctrl = egui::Modifiers {
+        ctrl: true,
+        command: !cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    window.draw_events(
+        [true, false]
+            .map(|pressed| key_event(Key::Z, pressed, false, ctrl))
+            .into(),
+        ctrl,
+    );
+    settle_checks(&mut window);
+    assert_eq!(checked_sample_pages(&window), [1, 2]);
+    window.draw(Some(Key::Escape));
+    window.draw(Some(Key::Space));
+    window.draw(Some(Key::Escape));
+    assert!(
+        window
+            .viewport_commands
+            .contains(&egui::ViewportCommand::Close)
+    );
+}
+
+#[test]
 fn checks_survive_a_full_cycle_and_shift_selects_and_shrinks_an_inclusive_range() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.time += 0.25;
     window.draw(Some(Key::Space));
     settle_checks(&mut window);
@@ -49,7 +88,7 @@ fn checks_survive_a_full_cycle_and_shift_selects_and_shrinks_an_inclusive_range(
 fn shift_unchecks_a_range_and_restores_previous_checks_when_reversing() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     for _ in 0..4 {
         shift_navigation(&mut window, Key::ArrowRight);
     }
@@ -85,7 +124,7 @@ fn shift_unchecks_a_range_and_restores_previous_checks_when_reversing() {
 fn shift_range_keeps_existing_checks_outside_the_range_and_space_starts_a_new_range() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::End));
     window.draw(Some(Key::Space));
     window.draw(Some(Key::Home));
@@ -125,7 +164,7 @@ fn remapped_selection_commands_keep_the_range_without_a_shift_modifier() {
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::K));
     window.draw(Some(Key::K));
     settle_checks(&mut window);
@@ -143,7 +182,7 @@ fn spread_checks_complete_a_partial_selection_and_keep_key_actions_in_rtl() {
     // These portrait fixtures must fit the half-width slots for this two-page test.
     window.screen_size.x = 1280.;
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.time += 0.25;
     window.draw(Some(Key::Space));
     window.draw(Some(Key::CloseBracket));
@@ -195,7 +234,7 @@ fn random_mode_requires_confirmation_to_clear_checks_and_blocks_new_checks() {
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.time += 0.25;
     // Keep the thumbnail badges observable while clicking the centered dialog.
     window.draw(Some(Key::H));
@@ -209,7 +248,7 @@ fn random_mode_requires_confirmation_to_clear_checks_and_blocks_new_checks() {
     window.click(window.label_position("Cancel"));
     settle_checks(&mut window);
     assert_eq!(checked_sample_pages(&window), [1]);
-    assert!(window.icon_has_stroke("random", Color32::from_rgb(159, 165, 161)));
+    assert!(window.icon_has_stroke("random", Color32::from_rgb(166, 175, 180)));
 
     window.click(window.titlebar_icon("random").rect.center());
     window.wait_for("Clear checks and enable random order?");
@@ -217,7 +256,7 @@ fn random_mode_requires_confirmation_to_clear_checks_and_blocks_new_checks() {
     settle_checks(&mut window);
     assert!(window.draw(None).0.contains("Random order: On"));
     assert!(checked_sample_pages(&window).is_empty());
-    assert!(window.icon_has_stroke("random", Color32::from_rgb(204, 232, 165)));
+    assert!(window.icon_has_stroke("random", Color32::from_rgb(120, 185, 222)));
 
     window.reveal_controls();
     window.draw(Some(Key::Space));
@@ -237,17 +276,78 @@ fn random_mode_requires_confirmation_to_clear_checks_and_blocks_new_checks() {
         ..Default::default()
     });
     korean.reveal_controls();
-    korean.wait_for("1 / 5");
+    korean.wait_for("(1/5)");
     korean.click(korean.titlebar_icon("random").rect.center());
     korean.draw(Some(Key::Space));
     korean.wait_for(crate::i18n::tr("checks-are-not-available-in-random-mode"));
 }
 
 #[test]
+fn confirmation_reflows_without_clipping_the_question_or_actions() {
+    let mut window = TestWindow::sample_with_settings(&crate::core::settings::Settings {
+        language: crate::i18n::Language::English,
+        ..Default::default()
+    });
+    window.reveal_controls();
+    window.wait_for("(1/5)");
+    window.draw(Some(Key::Space));
+    window.click(window.titlebar_icon("random").rect.center());
+    window.wait_for(tr("clear-checks-and-enable-random-order-confirm"));
+    // The same question reflows while open, including its full action labels.
+    let desktop = window.screen_size;
+    for (width, stacked) in [(desktop.x, false), (250., true)] {
+        window.screen_size.x = width;
+        for _ in 0..4 {
+            window.draw(None);
+        }
+        let bounds = |label: &str| {
+            window
+                .paint
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.job.text == label => {
+                        let rect = t.visual_bounding_rect();
+                        assert!(s.clip_rect.contains_rect(rect), "Clipped label {label}");
+                        Some(rect)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing label {label}"))
+        };
+        let title = bounds(tr("clear-checks-and-enable-random-order-confirm"));
+        let detail = bounds(tr("enabling-random-order-will-clear-all-checks"));
+        let action = bounds(tr("clear-checks-and-continue"));
+        let cancel = bounds(tr("cancel"));
+        for rect in [title, detail, action, cancel] {
+            assert!(
+                rect.left() >= 12. && rect.right() <= width - 12.,
+                "{rect:?}"
+            );
+        }
+        assert!(detail.top() >= title.bottom() + 8.);
+        assert!(action.top() >= detail.bottom() + 18.);
+        if stacked {
+            assert!(cancel.top() >= action.bottom() + 10.);
+        } else {
+            assert!(cancel.right() + 10. <= action.left());
+            assert!((cancel.center().y - action.center().y).abs() < 2.);
+        }
+    }
+    window.click(window.label_position("Cancel"));
+    settle_checks(&mut window);
+    assert!(
+        !window
+            .draw(None)
+            .0
+            .contains(tr("clear-checks-and-enable-random-order-confirm"))
+    );
+}
+
+#[test]
 fn removed_files_lose_checks_and_recreated_paths_do_not_inherit_them() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.time += 0.25;
     shift_navigation(&mut window, Key::ArrowRight);
     settle_checks(&mut window);
@@ -261,12 +361,35 @@ fn removed_files_lose_checks_and_recreated_paths_do_not_inherit_them() {
         .join("01 Alpine Light.png");
     let pixels = std::fs::read(&removed).unwrap();
     std::fs::remove_file(&removed).unwrap();
-    window.wait_for("1 / 4");
+    window.wait_for("(1/4)");
     settle_checks(&mut window);
     assert_eq!(checked_sample_pages(&window), [2]);
 
     std::fs::write(&removed, pixels).unwrap();
-    window.wait_for("2 / 5");
+    window.wait_for("(2/5)");
     settle_checks(&mut window);
     assert_eq!(checked_sample_pages(&window), [2]);
+}
+
+#[test]
+fn select_all_selects_the_entire_strip_by_key_and_by_phone_button() {
+    for mobile in [false, true] {
+        let _phone = mobile.then(PhonePreview::enter);
+        let mut window = TestWindow::sample();
+        window.reveal_controls();
+        window.wait_for("(1/5)");
+        if mobile {
+            window.click(window.titlebar_icon("select-all").rect.center());
+        } else {
+            let primary = egui::Modifiers::COMMAND;
+            window.draw_events(
+                [true, false]
+                    .map(|pressed| key_event(Key::A, pressed, false, primary))
+                    .into(),
+                primary,
+            );
+        }
+        settle_checks(&mut window);
+        assert_eq!(checked_sample_pages(&window), [1, 2, 3, 4, 5]);
+    }
 }

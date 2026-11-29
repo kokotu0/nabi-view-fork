@@ -28,8 +28,8 @@ from mac_alias import (
 )
 
 
-VOLUME_NAME = "NABI VIEW"
-APP_NAME = "NABI VIEW.app"
+VOLUME_NAME = "NABI View"
+APP_NAME = "NABI View.app"
 BACKGROUND = ".background/background.tiff"
 
 
@@ -65,7 +65,7 @@ def write_layout(directory):
     if not directory.is_dir():
         raise ValueError("DMG staging directory does not exist")
     if not (directory / APP_NAME).is_dir():
-        raise ValueError("DMG staging directory must contain NABI VIEW.app")
+        raise ValueError("DMG staging directory must contain NABI View.app")
     applications = directory / "Applications"
     if not applications.is_symlink() or os.readlink(applications) != "/Applications":
         raise ValueError("DMG staging directory must contain Applications -> /Applications")

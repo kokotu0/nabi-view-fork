@@ -4,14 +4,14 @@
 #include "../nabi_preview.h"
 
 static NSError *failure(void) {
-    return [NSError errorWithDomain:@"dev.nabi.NabiView.preview" code:1
+    return [NSError errorWithDomain:@"saro.nabi.view.preview" code:1
         userInfo:@{NSLocalizedDescriptionKey: @"This image could not be previewed within the size and decoding limits."}];
 }
 
 static dispatch_queue_t decodeQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ queue = dispatch_queue_create("dev.nabi.preview.decode", DISPATCH_QUEUE_SERIAL); });
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("saro.nabi.preview.decode", DISPATCH_QUEUE_SERIAL); });
     return queue;
 }
 

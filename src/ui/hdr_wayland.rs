@@ -4,7 +4,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock, mpsc},
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -16,54 +15,6 @@ use wayland_protocols::wp::color_management::v1::client::{
     wp_image_description_info_v1 as information, wp_image_description_v1 as description,
 };
 
-/// (HDR headroom relative to 203-nit content white, SDR white / scRGB 80 nits).
-pub(super) fn display_range(output_name: &str) -> Option<(f32, f32)> {
-    struct Worker {
-        send: mpsc::SyncSender<String>,
-        receive: mpsc::Receiver<(String, Option<(f32, f32)>)>,
-        values: HashMap<String, (Instant, Option<(f32, f32)>)>,
-        pending: Option<(String, Instant)>,
-    }
-    static WORKER: OnceLock<Mutex<Worker>> = OnceLock::new();
-    let mut worker = WORKER
-        .get_or_init(|| {
-            let (send, requests) = mpsc::sync_channel::<String>(1);
-            let (results, receive) = mpsc::channel();
-            std::thread::spawn(move || {
-                while let Ok(name) = requests.recv() {
-                    let range = query(&name);
-                    if results.send((name, range)).is_err() {
-                        break;
-                    }
-                }
-            });
-            Mutex::new(Worker {
-                send,
-                receive,
-                values: HashMap::new(),
-                pending: None,
-            })
-        })
-        .lock()
-        .unwrap();
-    while let Ok((name, value)) = worker.receive.try_recv() {
-        worker.pending = None;
-        worker.values.insert(name, (Instant::now(), value));
-    }
-    let stale = worker
-        .values
-        .get(output_name)
-        .is_none_or(|(time, _)| time.elapsed() > Duration::from_secs(2));
-    if stale && worker.pending.is_none() && worker.send.try_send(output_name.to_owned()).is_ok() {
-        worker.pending = Some((output_name.to_owned(), Instant::now()));
-    }
-    // Do not keep old HDR capability after an unresponsive/reconfigured compositor.
-    worker
-        .values
-        .get(output_name)
-        .filter(|(time, _)| time.elapsed() < Duration::from_secs(4))
-        .and_then(|(_, v)| *v)
-}
 #[derive(Default)]
 struct Output {
     proxy: Option<wl_output::WlOutput>,
@@ -80,7 +31,8 @@ struct State {
     outputs: HashMap<u32, Output>,
     sync_done: bool,
 }
-fn query(name: &str) -> Option<(f32, f32)> {
+/// Called by the display monitor off the rendering thread.
+pub(super) fn display_range(name: &str) -> Option<(f32, f32)> {
     let deadline = Instant::now() + Duration::from_secs(2);
     let connection = Connection::connect_to_env().ok()?;
     let mut queue = connection.new_event_queue();

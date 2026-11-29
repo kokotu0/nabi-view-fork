@@ -22,8 +22,8 @@ impl Viewer {
                         } else {
                             self.mac_access = previous;
                         }
-                    } else {
-                        self.open_from_user(access.path.clone());
+                    } else if self.open_from_user(access.path.clone()) {
+                        self.library.open = false;
                     }
                 }
                 if let Some(error) = selection.warning {
@@ -36,26 +36,92 @@ impl Viewer {
     }
     pub(super) fn run(&mut self, id: &str, ctx: &egui::Context) {
         // Portrait displays always show one page; their layout cannot change.
-        if !self.command_available(id) || (!self.landscape && is_layout_command(id)) {
+        if self.files.is_empty()
+            && !(self.listing.is_some()
+                && matches!(
+                    id,
+                    "prev" | "next" | "page-prev" | "page-next" | "check-prev" | "check-next"
+                ))
+            && matches!(
+                id,
+                "prev"
+                    | "next"
+                    | "page-prev"
+                    | "page-next"
+                    | "first"
+                    | "last"
+                    | "select-all"
+                    | "check"
+                    | "clear-selection"
+                    | "check-prev"
+                    | "check-next"
+                    | "metadata"
+                    | "bookmark"
+                    | "share"
+                    | "reveal"
+                    | "move"
+                    | "normalize-names"
+                    | "convert-images"
+                    | "trash"
+                    | "slideshow"
+                    | "random"
+                    | "in"
+                    | "out"
+                    | "rotate-left"
+                    | "rotate-right"
+                    | "flip-horizontal"
+                    | "flip-vertical"
+            )
+        {
+            self.show_toast(ctx, tr("no-open-images"));
+            return;
+        }
+        if !self.command_available(id) {
+            if self.source_list_pending() || self.library.opening_preview_active() {
+                self.show_toast(ctx, tr("rename-wait-for-list"));
+            } else if id == "normalize-names" {
+                self.show_toast(ctx, tr("rename-invalid-source"));
+            }
+            return;
+        }
+        if !self.landscape && is_layout_command(id) {
+            self.show_toast(
+                ctx,
+                crate::i18n::value_label("layout", tr("orientation-landscape")),
+            );
             return;
         }
         if self.blocked_in_archive(ctx, id) {
             return;
         }
         #[cfg(target_os = "ios")]
-        if matches!(id, "open" | "folder") {
+        if matches!(id, "open-image" | "folder") {
             self.cancel_ios_recovery();
         }
         if self.mobile_swipe.take().is_some() {
             self.touch_gesture.cancel();
         }
         match id {
+            "select-all" => {
+                if self.random {
+                    self.show_toast(ctx, tr("checks-are-not-available-in-random-mode"));
+                    return;
+                }
+                if self.listing.is_some() {
+                    self.show_toast(ctx, tr("rename-wait-for-list"));
+                    return;
+                }
+                self.check_navigation = None;
+                self.checked.extend(self.files.iter().cloned());
+            }
             "check" => self.toggle_focused_checks(ctx),
+            "clear-selection" => self.clear_selection(ctx),
             "check-prev" | "check-next" => self.move_page_with_checks(ctx, id == "check-next"),
             "move" => self.open_move_dialog(ctx),
+            "convert-images" => self.open_convert_dialog(ctx),
             "normalize-names" => self.open_rename_dialog_for_files(ctx),
             "trash" => self.trash_files(ctx),
-            "undo-trash" => self.undo_trash(ctx),
+            "undo-trash" => self.undo(ctx),
             "metadata" => {
                 if self.inspector.open {
                     self.inspector.close();
@@ -63,9 +129,11 @@ impl Viewer {
                     self.inspector.open = true;
                 }
                 self.hide_controls = !self.inspector.open;
-                self.hover_until = 0.;
+                self.controls_hide_at = Some(0.);
             }
-            "new-window" => self.new_window(None),
+            "new-window" => {
+                self.new_window(None);
+            }
             "reveal" => self.reveal_current(ctx),
             "share" => {
                 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -119,7 +187,7 @@ impl Viewer {
                 let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
             }
-            "open" => {
+            "open-image" => {
                 #[cfg(any(target_os = "ios", target_os = "android"))]
                 crate::platform::mobile::pick();
                 #[cfg(all(target_os = "macos", not(test)))]
@@ -152,7 +220,9 @@ impl Viewer {
                     }
                     if let Some(paths) = dialog.pick_files() {
                         for path in paths {
-                            self.open_from_user(path);
+                            if self.open_from_user(path) {
+                                self.library.open = false;
+                            }
                         }
                     }
                 }
@@ -168,12 +238,16 @@ impl Viewer {
                     target_os = "android",
                     all(target_os = "macos", not(test))
                 )))]
-                if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                    self.open_from_user(p);
+                if let Some(p) = rfd::FileDialog::new().pick_folder()
+                    && self.open_from_user(p)
+                {
+                    self.library.open = false;
                 }
             }
-            "recent" if crate::app::is_mobile() => self.open_mobile_home(ctx),
-            "recent" => {
+            "open" if crate::app::is_mobile() => self.open_mobile_home(ctx),
+            "open" => {
+                self.menu_open = false;
+                self.settings_open = false;
                 self.library.open = !self.library.open;
                 if self.library.open {
                     // Show the page in view as this folder's thumbnail.
@@ -308,7 +382,7 @@ impl Viewer {
             }
             "chrome" => {
                 self.hide_controls = !self.hide_controls;
-                self.hover_until = 0.;
+                self.controls_hide_at = Some(0.);
                 if self.hide_controls {
                     self.inspector.close();
                 }

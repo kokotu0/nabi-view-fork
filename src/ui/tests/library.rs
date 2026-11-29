@@ -44,12 +44,67 @@ fn is_thumbnail(window: &TestWindow, id: egui::TextureId) -> bool {
 }
 
 #[test]
+fn open_screen_pickers_share_a_row_below_the_heading_in_both_reading_directions() {
+    use crate::i18n::Language;
+    for (width, language, mobile) in [
+        (1080., Language::English, false),
+        (320., Language::Ukrainian, true),
+        (320., Language::Arabic, true),
+    ] {
+        let _phone = mobile.then(PhonePreview::enter);
+        let settings = crate::core::settings::Settings {
+            language: language.clone(),
+            ..Default::default()
+        };
+        let mut window = TestWindow::open_with_settings(None, &settings);
+        window.screen_size = egui::vec2(width, 640.);
+        for _ in 0..4 {
+            window.draw(None);
+        }
+        let button = |id| {
+            window
+                .ctx
+                .read_response(egui::Id::unique(("titlebar", id)))
+                .unwrap()
+                .rect
+        };
+        let image = button("library-open");
+        let folder = button("library-folder");
+        assert_eq!(image.size(), folder.size());
+        assert_eq!(image.top(), folder.top());
+        assert!(image.height() >= 44. && image.width() > image.height());
+        assert_eq!(image.center().x > folder.center().x, language.is_rtl());
+        assert!(window.label_position(tr("open")).y < image.top());
+        for (label, rect) in [("open-image", image), ("open-folder", folder)] {
+            let text = window
+                .paint
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Text(text)
+                        if text.galley.job.text == tr(label)
+                            && rect.expand(1.).contains_rect(text.visual_bounding_rect()) =>
+                    {
+                        Some(text)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{} picker escaped {rect:?}", tr(label)));
+            assert!(!text.galley.elided, "{} picker is truncated", tr(label));
+        }
+        if mobile {
+            let close = button("library-close");
+            assert!(close.bottom() < image.top());
+        }
+    }
+}
+
+#[test]
 fn b_bookmarks_the_shown_image_under_a_name_the_user_types() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::ArrowRight));
-    window.wait_for("2 / 5");
+    window.wait_for("(2/5)");
     window.draw(Some(Key::B));
     let dir = crate::core::paths::canonicalize(window._images.as_ref().unwrap().path()).unwrap();
     let folder = dir.file_name().unwrap().to_string_lossy().into_owned();
@@ -90,7 +145,7 @@ fn b_bookmarks_the_shown_image_under_a_name_the_user_types() {
     assert!(thumbnail.is_file());
     assert!(thumbnail.starts_with(window._storage.path()));
     window.reveal_controls();
-    window.wait_for("2 / 5");
+    window.wait_for("(2/5)");
 
     // Adding the same folder again says so and keeps a single bookmark.
     window.draw(Some(Key::B));
@@ -137,14 +192,14 @@ fn b_bookmarks_the_shown_image_under_a_name_the_user_types() {
     }
     window.click(bookmark.rect.center());
     window.reveal_controls();
-    window.wait_for("2 / 5");
+    window.wait_for("(2/5)");
 }
 
 #[test]
 fn bottom_bar_bookmark_sits_left_of_move_and_needs_an_image() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     let bookmark = window.titlebar_icon("bookmark");
     let moving = window.titlebar_icon("move");
     assert!(bookmark.rect.right() <= moving.rect.left());

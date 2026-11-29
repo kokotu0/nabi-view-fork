@@ -887,6 +887,7 @@ fn imported_control_chords_execute_and_preserve_the_saved_spelling() {
             key: saved.into(),
         }]);
         app.library.open = false;
+        app.files.push(crate::app::sample_path().unwrap());
         assert!(validate_keys(&app.settings).is_ok());
         let command = !cfg!(target_os = "macos") || saved.starts_with("Primary+");
         let modifiers = egui::Modifiers {
@@ -1107,6 +1108,287 @@ fn bare_viewer() -> (Viewer, egui::Context) {
 }
 
 #[test]
+fn unfocused_idle_frames_do_not_synthesize_pointer_input() {
+    let (mut app, _) = bare_viewer();
+    let ctx = egui::Context::default();
+    let _ = ctx.run_pass(egui::RawInput::default(), |_| {});
+    let mut blur = egui::RawInput {
+        focused: false,
+        events: vec![egui::Event::WindowFocused(false)],
+        ..Default::default()
+    };
+    app.prepare_pointer_input(&ctx, &mut blur);
+    assert!(matches!(
+        blur.events[0],
+        egui::Event::PointerButton { pressed: false, .. }
+    ));
+    let _ = ctx.run_pass(blur, |_| {});
+
+    let mut delay = std::time::Duration::ZERO;
+    for events in [
+        vec![egui::Event::PointerMoved(egui::pos2(2., 3.))],
+        vec![],
+        vec![],
+    ] {
+        let mut idle = egui::RawInput {
+            focused: false,
+            events,
+            ..Default::default()
+        };
+        app.prepare_pointer_input(&ctx, &mut idle);
+        assert!(idle.events.is_empty(), "An inactive window generated input");
+        let output = ctx.run_pass(idle, |_| {});
+        delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    }
+    assert_eq!(delay, std::time::Duration::MAX);
+    let mut refocus = egui::RawInput {
+        events: vec![
+            egui::Event::WindowFocused(true),
+            egui::Event::PointerMoved(egui::pos2(4., 5.)),
+        ],
+        ..Default::default()
+    };
+    app.prepare_pointer_input(&ctx, &mut refocus);
+    let _ = ctx.run_pass(refocus, |_| {});
+    assert_eq!(ctx.pointer_hover_pos(), Some(egui::pos2(4., 5.)));
+}
+
+#[test]
+fn idle_controls_repaint_only_to_finish_hiding() {
+    use std::time::Duration;
+
+    let (mut app, _) = bare_viewer();
+    // Observe only the toolbar scheduler, independently of startup work.
+    let ctx = egui::Context::default();
+    let frame = |app: &mut Viewer, time, events| {
+        let input = egui::RawInput {
+            time: Some(time),
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1080., 760.),
+            )),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_pass(input, |ctx| app.update_controls(ctx));
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    };
+    let pointer = |x, y| vec![egui::Event::PointerMoved(egui::pos2(x, y))];
+
+    frame(&mut app, 0., pointer(500., 2.));
+    frame(&mut app, 0.1, vec![]);
+    assert_eq!(frame(&mut app, 1., vec![]), Duration::MAX);
+    assert!(app.controls_visible);
+
+    // After a long stationary hover the grace period starts on departure.
+    frame(&mut app, 5., pointer(500., 300.));
+    frame(&mut app, 5.01, vec![]);
+    let delay = frame(&mut app, 5.02, vec![]);
+    assert!(delay > Duration::ZERO && delay <= Duration::from_millis(50));
+    assert!(app.controls_visible);
+    assert_eq!(frame(&mut app, 5.06, vec![]), Duration::MAX);
+    assert!(!app.controls_visible);
+
+    app.library.open = false; // The empty viewer shows its command menu.
+    assert_eq!(frame(&mut app, 6., vec![]), Duration::MAX);
+    assert!(app.controls_visible);
+}
+
+#[test]
+fn mobile_side_rails_fit_around_window_edges_with_thumbnails_and_touch_inside() {
+    let (mut app, ctx) = bare_viewer();
+    let photo = PathBuf::from("first.png");
+    app.files.push(photo.clone());
+    app.checked.insert(photo.clone());
+    let screen = Rect::from_min_size(egui::pos2(14., 32.), egui::vec2(744., 360.));
+    crate::ui::mobile::set_preview(true);
+    let normal = app.chrome_layout(screen);
+    let cut = |x0, x1| {
+        Rect::from_min_max(
+            egui::pos2(x0, screen.top()),
+            egui::pos2(x1, screen.bottom()),
+        )
+    };
+    for (left, right, width) in [(32., 25., 78.), (198., 198., 50.)] {
+        app.reserved_regions = vec![
+            cut(screen.left(), screen.left() + left),
+            cut(screen.right() - right, screen.right()),
+        ];
+        let layout = app.chrome_layout(screen);
+        assert_eq!(layout.thumbnails.left(), screen.left() + left);
+        assert_eq!(layout.status.right(), screen.right() - right);
+        assert_eq!(layout.thumbnails.width(), width);
+        assert_eq!(layout.status.width(), width);
+        assert_eq!(layout.canvas.left(), layout.thumbnails.right());
+        assert_eq!(layout.canvas.right(), layout.status.left());
+        assert!(layout.canvas.width() >= screen.width() / 3.);
+        let mut shapes = Vec::new();
+        for tick in 0..4 {
+            shapes = ctx
+                .run_pass(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(tick as f64),
+                        ..Default::default()
+                    },
+                    |ctx| app.thumbnail_bar(ctx),
+                )
+                .shapes;
+        }
+        let thumb = ctx
+            .read_response(egui::Id::unique(("viewer-thumbnail", &photo)))
+            .unwrap();
+        let badge = ctx
+            .read_response(egui::Id::unique(("thumbnail-check", &photo)))
+            .unwrap();
+        assert_eq!(thumb.rect.width(), THUMBNAIL_WIDTH.min(width - 6.));
+        assert!(layout.thumbnails.contains_rect(thumb.rect.expand(3.)));
+        assert_eq!(thumb.rect, thumb.interact_rect);
+        assert!(thumb.rect.contains_rect(badge.rect.expand(1.)));
+        let outline = shapes.iter().find(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r) if r.rect == thumb.rect.expand(2.) && r.fill == ACCENT)
+        }).expect("selection outline of the first row");
+        assert!(outline.clip_rect.contains_rect(thumb.rect.expand(2.)));
+    }
+    app.reserved_regions = vec![cut(screen.center().x, screen.center().x)];
+    let hinge = app.chrome_layout(screen);
+    assert_eq!(hinge.thumbnails, normal.thumbnails);
+    assert_eq!(hinge.status, normal.status);
+    crate::ui::mobile::set_preview(false);
+}
+
+#[test]
+fn native_vertical_toolbar_reclaims_only_the_tool_strip() {
+    let (mut app, _) = bare_viewer();
+    crate::ui::mobile::set_preview(true);
+    let safe = Rect::from_min_size(egui::pos2(20., 10.), egui::vec2(720., 360.));
+    let old = app.chrome_layout(safe);
+    app.native_toolbar = true;
+    let layout = app.chrome_layout(safe);
+    assert_eq!(layout.thumbnails, old.thumbnails);
+    assert_eq!(layout.canvas.right(), safe.right());
+    assert_eq!(layout.status.width(), 0.);
+    let portrait = Rect::from_min_size(safe.min, egui::vec2(360., 720.));
+    let layout = app.chrome_layout(portrait);
+    assert_eq!(layout.status.height(), 0.);
+    assert_eq!(layout.thumbnails.bottom(), portrait.bottom());
+    assert_eq!(layout.thumbnails.height(), THUMBNAIL_BAR_HEIGHT);
+    app.files.push("example.png".into());
+    app.landscape = true;
+    let ids = |app: &Viewer| {
+        app.mobile_toolbar_commands()
+            .into_iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>()
+    };
+    for id in [
+        "spread",
+        "slideshow",
+        "random",
+        "share",
+        "metadata",
+        "select-all",
+        "trash",
+        "bookmark",
+    ] {
+        assert!(ids(&app).contains(&id), "{id}");
+    }
+    assert!(!ids(&app).contains(&"clear-selection"));
+    app.checked.insert(app.files[0].clone());
+    app.landscape = false;
+    let items = ids(&app);
+    assert!(items.contains(&"clear-selection"));
+    assert!(!items.contains(&"spread"));
+    crate::ui::mobile::set_preview(false);
+}
+
+#[test]
+fn landscape_title_shows_large_spread_before_filename() {
+    let (mut app, ctx) = bare_viewer();
+    app.files = (1..=10_000)
+        .map(|i| PathBuf::from(format!("{i}.png")))
+        .collect();
+    app.focus_index = 9_998;
+    app.landscape = true;
+    app.settings.spread = true;
+    app.settings.cover = false;
+    let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(744., 360.));
+    crate::ui::mobile::set_preview(true);
+    let mut frame = None;
+    for tick in 0..4 {
+        frame = Some(ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(tick as f64),
+                ..Default::default()
+            },
+            |ctx| {
+                app.top(ctx);
+                app.bottom(ctx);
+            },
+        ));
+    }
+    crate::ui::mobile::set_preview(false);
+    let frame = frame.unwrap();
+    let label = |value| {
+        let mut matches = frame.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == value => Some(t.visual_bounding_rect()),
+            _ => None,
+        });
+        let rect = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        rect
+    };
+    let pages = label("(9999–10000/10000)");
+    let filename = label("9999.png");
+    assert!(pages.bottom() <= TOP_BAR_HEIGHT);
+    assert!(pages.right() < filename.left());
+}
+
+#[test]
+fn top_chrome_centers_visible_page_number_and_multilingual_filename() {
+    let (mut app, ctx) = bare_viewer();
+    crate::platform::fonts::install(&ctx);
+    for (width, mobile, scale) in [(1080., false, 1.), (390., true, 2.), (744., true, 3.)] {
+        crate::ui::mobile::set_preview(mobile);
+        for filename in ["한글 사진.jpg", "Mixed_제목_02.png", "صورة.png"] {
+            app.files = vec![PathBuf::from(filename)];
+            let mut centers = None;
+            for _ in 0..3 {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 640.),
+                    )),
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                let output = ctx.run_pass(input, |ctx| app.top(ctx));
+                let center = |value: &str| {
+                    output.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.job.text == value => {
+                            Some(t.visual_bounding_rect().center().y)
+                        }
+                        _ => None,
+                    })
+                };
+                centers = center("(1/1)").zip(center(filename));
+            }
+            let (number_y, name_y) = centers.expect("both title labels should be visible");
+            assert!(
+                (number_y - name_y).abs() * scale <= 0.51,
+                "{filename} at {scale}x: number center {number_y}, filename center {name_y}"
+            );
+        }
+    }
+    crate::ui::mobile::set_preview(false);
+}
+
+#[test]
 fn phone_back_closes_the_topmost_layer_before_leaving_the_app() {
     let (mut app, ctx) = bare_viewer();
     // The start destination is the last stop before leaving the app.
@@ -1152,7 +1434,6 @@ fn returning_home_is_idempotent_and_keeps_the_current_photo_position() {
     app.zoom = 2.;
     app.pan = egui::vec2(32., -19.);
     app.slideshow = true;
-    app.held_button = Some((true, 10.));
     app.touch_gesture.start(egui::pos2(200., 200.));
     for _ in 0..2 {
         app.open_mobile_home(&ctx);
@@ -1162,7 +1443,6 @@ fn returning_home_is_idempotent_and_keeps_the_current_photo_position() {
         assert_eq!(app.zoom, 2.);
         assert_eq!(app.pan, egui::vec2(32., -19.));
         assert!(!app.slideshow && !app.touch_gesture.active());
-        assert!(app.held_button.is_none());
     }
 }
 
@@ -1190,7 +1470,6 @@ fn replacing_settings_ends_shortcut_editing_and_held_input() {
         error: String::new(),
     });
     app.held_key = Some((Key::ArrowRight, "next", 0.));
-    app.held_button = Some((true, 0.));
     let imported = Settings {
         slide_ms: 2500,
         ..Default::default()
@@ -1199,12 +1478,12 @@ fn replacing_settings_ends_shortcut_editing_and_held_input() {
     assert_eq!(app.settings, imported);
     assert!(app.shortcut_editor.is_none() && app.shortcut_search.is_none());
     assert!(app.shortcut_filter.is_empty());
-    assert!(app.held_key.is_none() && app.held_button.is_none());
+    assert!(app.held_key.is_none());
 }
 
 #[test]
 fn spread_tooltips_and_setting_ranges_use_existing_catalog_keys() {
-    for key in ["two-page-spread", "spread-left", "spread-right"] {
+    for key in ["single-page-view", "spread-left", "spread-right"] {
         assert_ne!(tr(key), key, "{key} is not in the catalog");
     }
     let defaults = Settings::default();

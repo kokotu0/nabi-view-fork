@@ -23,7 +23,7 @@ TARGETS = (
     "aarch64-unknown-linux-gnu",
 )
 MARKER = ".nabi-package.json"
-APP_NAME = "NABI VIEW"
+APP_NAME = "NABI View"
 
 
 def owned_package(path, target):
@@ -115,7 +115,7 @@ def package(target, binary=None):
             for name in ("install.sh", "nabi-view.thumbnailer"):
                 shutil.copy2(ROOT / "platforms/preview/linux" / name, previews / name)
             (previews / "install.sh").chmod(0o755)
-        copy_resources(ROOT, app)
+        copy_resources(ROOT, app, windows=windows)
         shutil.copy2(notices, app / notices.name)
         for name in ("LICENSE", "THIRD_PARTY.md"):
             shutil.copy2(ROOT / name, app / name)

@@ -713,15 +713,10 @@ impl Viewer {
                             }
                             // Keep every visible thumbnail even on very wide displays.
                             // The shared byte budget still bounds memory use.
-                            let visible = thumbnail_range(
-                                self.files.len(),
-                                self.focus_index,
-                                ctx.viewport_rect().width() - THUMBNAIL_MARGIN * 2.,
-                                ctx.global_style().spacing.item_spacing.x,
-                            );
+                            let visible = &self.thumbnail_viewport.visible;
                             if self.thumbs.len() >= 120.max(visible.len() * 2) {
-                                let keep = visible.start.saturating_sub(15)
-                                    ..(visible.end + 15).min(self.files.len());
+                                let keep = visible.start.saturating_sub(15).min(self.files.len())
+                                    ..visible.end.saturating_add(15).min(self.files.len());
                                 let near: HashSet<_> = self.files[keep].iter().collect();
                                 self.thumbs.retain(|p, _| near.contains(p));
                             }

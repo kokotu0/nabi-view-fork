@@ -25,3 +25,6 @@ pub(crate) mod reveal_file;
 pub(crate) mod system_memory;
 pub(crate) mod trash;
 pub(crate) mod worker_priority;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) mod export_folder;

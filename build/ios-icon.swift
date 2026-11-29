@@ -42,8 +42,7 @@ if CommandLine.arguments.count == 4 {
     tinted.setFillColor(CGColor(gray: 0, alpha: 1))
     tinted.fill(CGRect(x: 0, y: 0, width: size, height: size))
     tinted.interpolationQuality = .high
-    tinted.clip(to: placement, mask: input)
-    tinted.setFillColor(CGColor(gray: 1, alpha: 1))
-    tinted.fill(placement)
+    // Convert the artwork to gray, preserving the mountain ridges within the wings.
+    tinted.draw(input, in: placement)
     try writePNG(tinted, to: CommandLine.arguments[3])
 }

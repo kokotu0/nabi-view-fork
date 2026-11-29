@@ -89,7 +89,9 @@ impl Viewer {
             "chrome" => toggle("pin-controls", !self.hide_controls),
             "metadata" => toggle("image-metadata", self.inspector.open),
             "remember" => toggle("remember-recent-items", self.settings.remember_recent),
-            "check" | "check-prev" | "check-next" if !self.random && !self.files.is_empty() => {
+            "select-all" | "check" | "check-prev" | "check-next"
+                if !self.random && !self.files.is_empty() =>
+            {
                 crate::i18n::format(
                     "value-label",
                     &[
@@ -113,10 +115,14 @@ impl Viewer {
         if self.last_error.is_empty() {
             return;
         }
+        let layout = self.chrome_layout(ctx.viewport_rect());
+        let bounds = layout.canvas;
         egui::Area::new(egui::Id::unique("notice"))
             .order(egui::Order::Foreground)
-            .fixed_pos(ctx.viewport_rect().min + egui::vec2(14., 52.))
+            .fixed_pos(bounds.min + egui::vec2(14., 5.))
+            .constrain_to(bounds)
             .show(ctx, |ui| {
+                ui.set_max_width((bounds.width() - 28.).max(0.));
                 ui.horizontal_wrapped(|ui| {
                     if ui.small_button("×").clicked() {
                         self.last_error.clear();
@@ -137,20 +143,34 @@ impl Viewer {
             return;
         }
         ctx.request_repaint_after(toast.deadline - now);
+        let layout = self.chrome_layout(ctx.viewport_rect());
+        let (bounds, top_gap) = if layout.side_rails && self.controls_visible && !self.settings_open
+        {
+            (layout.canvas, 5.)
+        } else {
+            (self.unobstructed_rect(ctx.viewport_rect()), 52.)
+        };
+        let rtl = crate::i18n::is_rtl();
+        let (align, position) = if rtl {
+            (
+                egui::Align2::LEFT_TOP,
+                bounds.left_top() + egui::vec2(14., top_gap),
+            )
+        } else {
+            (
+                egui::Align2::RIGHT_TOP,
+                bounds.right_top() + egui::vec2(-14., top_gap),
+            )
+        };
         egui::Area::new(egui::Id::unique("viewer-toast"))
             .order(egui::Order::Tooltip)
-            .anchor(
-                if crate::i18n::is_rtl() {
-                    egui::Align2::LEFT_TOP
-                } else {
-                    egui::Align2::RIGHT_TOP
-                },
-                egui::vec2(if crate::i18n::is_rtl() { 14. } else { -14. }, 52.),
-            )
+            .pivot(align)
+            .fixed_pos(position)
+            .constrain_to(bounds)
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width((ctx.viewport_rect().width() - 48.).clamp(80., 360.));
+                    ui.set_max_width((bounds.width() - 48.).clamp(0., 360.));
                     ui.label(RichText::new(&toast.message).color(INK));
                 });
             });

@@ -18,14 +18,20 @@ ICONS = ("nabi-icon.icns", "nabi-icon.ico", "nabi-icon.svg") + tuple(
 )
 
 
-def copy_resources(root, destination, *, macos=False):
+def copy_resources(root, destination, *, macos=False, windows=False):
     root = Path(root)
     destination = Path(destination)
     resources = [(f"assets/field-notes/{name}", f"field-notes/{name}") for name in SAMPLES]
     if macos:
         resources.append(("assets/icons/nabi-icon.icns", "NabiView.icns"))
     else:
-        resources.extend((f"assets/icons/{name}", f"icons/{name}") for name in ICONS)
+        windows_icons = {
+            "nabi-icon.ico": "platforms/windows/nabi-icon.ico",
+            "png/nabi-icon-256.png": "platforms/windows/nabi-icon-256.png",
+        } if windows else {}
+        for name in ICONS:
+            source = windows_icons.get(name, f"assets/icons/{name}")
+            resources.append((source, f"icons/{name}"))
 
     # Git ignores do not apply to filesystem copies. Never copy a whole asset
     # directory, or follow a resource link into local files outside this set.

@@ -118,12 +118,13 @@ impl Details {
     pub fn begin(
         &mut self,
         ctx: &egui::Context,
-        state: Option<&eframe::egui_wgpu::RenderState>,
+        display: Option<&crate::ui::hdr::Display>,
         budget: usize,
     ) {
         self.budget = budget;
-        self.max_texture_side = state.map_or(MAX_REGION_SIDE, |state| {
-            state
+        self.max_texture_side = display.map_or(MAX_REGION_SIDE, |display| {
+            display
+                .state
                 .device
                 .limits()
                 .max_texture_dimension_2d
@@ -150,7 +151,9 @@ impl Details {
                             used = without.saturating_add(bytes);
                             let hdr = hdr
                                 .and_then(|hdr| {
-                                    state.and_then(|state| crate::ui::hdr::Texture::new(state, hdr))
+                                    display.and_then(|display| {
+                                        crate::ui::hdr::Texture::new(display, hdr)
+                                    })
                                 })
                                 .map(std::sync::Arc::new);
                             slot.ready = Some((

@@ -40,7 +40,7 @@ impl Viewer {
         factor.min(self.settings.small_image_percent as f32 / 100. * unit) * zoom
     }
 
-    pub(super) fn image_canvas(&self, mut screen: Rect) -> Rect {
+    pub(super) fn image_canvas(&self, screen: Rect) -> Rect {
         // Mobile always reserves its bars outside fullscreen. Desktop hover
         // reveals an overlay; explicit pin/Tab reserves space for chrome.
         let reserve_controls = if crate::app::is_mobile() {
@@ -49,10 +49,9 @@ impl Viewer {
             !self.hide_controls
         };
         if reserve_controls && !self.settings_open {
-            screen.min.y = (screen.top() + TOP_BAR_HEIGHT).min(screen.bottom());
-            screen.max.y = (screen.bottom() - BOTTOM_CHROME_HEIGHT).max(screen.top());
+            return self.chrome_layout(screen).canvas;
         }
-        screen
+        self.unobstructed_rect(screen)
     }
 
     /// Keep first-open requests and later painting on the same physical-pixel
@@ -188,12 +187,6 @@ impl Viewer {
         };
         self.details
             .begin(ctx, self.render_state.as_ref(), detail_budget);
-        if self.pictures.values().any(|p| p.hdr.is_some())
-            || self.details.hdr_textures().next().is_some()
-            || self.presentation.images.iter().any(|p| p.hdr.is_some())
-        {
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
-        }
         let background = Color32::from_rgb(
             self.settings.background_rgb[0],
             self.settings.background_rgb[1],
@@ -354,6 +347,16 @@ impl Viewer {
                         pan: self.pan,
                         image_transform,
                     };
+                }
+                // Apple EDR changes with display brightness, even while a photo is still.
+                // Only the pages and detail tiles actually presented need another sample.
+                #[cfg(not(any(windows, target_os = "linux")))]
+                if !self.settings_open
+                    && self.presentation.images.iter().any(|image| {
+                        image.hdr.is_some() && image.rect.intersect(image.clip).is_positive()
+                    })
+                {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(500));
                 }
                 let overlays = self.metadata_overlays(canvas);
                 let reading = self.reading_metadata(ctx, &overlays);

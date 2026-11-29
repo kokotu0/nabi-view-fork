@@ -48,7 +48,7 @@ impl Viewer {
             ctx.request_repaint();
             return;
         }
-        let forward = (offset < 0.) != self.settings.rtl;
+        let forward = offset < 0.;
         if self.swipe_target(forward).is_none()
             || self.presentation.images.is_empty()
             || self.presentation.canvas != Some(canvas)
@@ -201,7 +201,7 @@ impl Viewer {
         let target = if committed {
             Some(self.focus_index)
         } else {
-            let forward = (swipe.direction < 0.) != self.settings.rtl;
+            let forward = swipe.direction < 0.;
             // The random cycle is reshuffled on release; do not preview a page
             // that is about to be replaced by that shuffle.
             if self.random && forward && self.focus_span().1 + 1 == self.files.len() {

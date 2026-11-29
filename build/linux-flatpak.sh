@@ -36,10 +36,10 @@ flatpak-builder --user --disable-rofiles-fuse --state-dir="$stage/state" \
 if [ -n "${NABI_GPG_KEY_ID:-}" ]; then
     if [ -n "${NABI_GPG_HOME:-}" ]; then
         flatpak build-sign --arch="$arch" --gpg-sign="$NABI_GPG_KEY_ID" \
-            --gpg-homedir="$NABI_GPG_HOME" "$repo" dev.nabi.NabiView stable
+            --gpg-homedir="$NABI_GPG_HOME" "$repo" saro.nabi.view stable
     else
         flatpak build-sign --arch="$arch" --gpg-sign="$NABI_GPG_KEY_ID" \
-            "$repo" dev.nabi.NabiView stable
+            "$repo" saro.nabi.view stable
     fi
 fi
 version=$(cargo metadata --locked --offline --no-deps --format-version=1 | python3 -c \
@@ -49,6 +49,6 @@ mkdir -p "$output"
 bundle="nabi-view-$version-linux-$arch.flatpak"
 flatpak build-bundle --arch="$arch" \
     --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-    "$repo" "$output/$bundle" dev.nabi.NabiView stable
+    "$repo" "$output/$bundle" saro.nabi.view stable
 (cd "$output" && sha256sum "$bundle" > "$bundle.sha256")
 printf 'Bundle: %s\n' "$output/$bundle"

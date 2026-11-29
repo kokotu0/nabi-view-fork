@@ -24,7 +24,6 @@ use windows::{
             },
             Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow},
         },
-        UI::Input::KeyboardAndMouse::GetActiveWindow,
     },
     core::Interface,
 };
@@ -75,15 +74,6 @@ pub(super) fn display_range_for_window(window: HWND) -> Option<(f32, f32)> {
         }
     }
     None
-}
-
-/// Compatibility fallback for callers without a native window handle. This
-/// only uses the calling thread's active window, never another app's foreground
-/// window or a guessed primary monitor. Prefer display_range_for_window().
-#[cfg(windows)]
-pub(super) fn display_range() -> Option<(f32, f32)> {
-    // SAFETY: querying the current thread's window does not transfer ownership.
-    display_range_for_window(unsafe { GetActiveWindow() })
 }
 
 #[cfg(windows)]

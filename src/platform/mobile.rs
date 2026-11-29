@@ -1,4 +1,6 @@
 //! Small native boundary shared by the iOS and Android hosts.
+#[cfg(target_os = "android")]
+pub(crate) use super::android_media::collection_cover;
 use crate::{core::documents::ImportBatch, storage::Store};
 use eframe::egui;
 use std::{
@@ -97,6 +99,7 @@ static IOS_PHOTO_VALIDATION_RESULT: Mutex<Option<(u64, bool)>> = Mutex::new(None
 static IOS_ACCESS_ACTIONS: Mutex<Vec<(i32, bool)>> = Mutex::new(Vec::new());
 static DISPLAY: Mutex<super::mobile_display::DisplayState> =
     Mutex::new(super::mobile_display::DisplayState::new());
+static RESERVED_REGIONS: Mutex<Vec<egui::Rect>> = Mutex::new(Vec::new());
 
 fn init_paths() {
     if PATHS.get().is_some() {
@@ -189,6 +192,7 @@ pub fn shutdown_android() {
     REOPEN.lock().unwrap().take();
     ANDROID_REUSED.lock().unwrap().take();
     *DISPLAY.lock().unwrap() = super::mobile_display::DisplayState::new();
+    RESERVED_REGIONS.lock().unwrap().clear();
     BACK.store(false, Ordering::Relaxed);
     LOCALE_CHANGED.store(false, Ordering::Relaxed);
     EXPORT_FAILED.store(false, Ordering::Relaxed);
@@ -205,13 +209,13 @@ fn repaint() {
     }
 }
 
-/// Native hosts report the OS window mode, independently of immersive UI.
+/// Orientation policy: standalone (0), windowed (1), or system-managed inner display (2).
 /// -1 means the host has not attached a window yet.
 #[unsafe(no_mangle)]
 extern "C" fn nabi_mobile_window_mode_changed(state: i32) {
     let windowed = match state {
         0 => Some(false),
-        1 => Some(true),
+        1 | 2 => Some(true),
         _ => None,
     };
     let changed = DISPLAY.lock().unwrap().set_windowed(windowed);
@@ -222,6 +226,49 @@ extern "C" fn nabi_mobile_window_mode_changed(state: i32) {
 
 pub fn windowed() -> Option<bool> {
     DISPLAY.lock().unwrap().windowed()
+}
+
+#[cfg(target_os = "ios")]
+#[unsafe(no_mangle)]
+extern "C" fn nabi_ios_toolbar_environment_changed() {
+    repaint();
+}
+
+#[cfg(target_os = "ios")]
+static TOOLBAR_ACTIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[cfg(target_os = "ios")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn nabi_ios_toolbar_action(id: *const c_char) {
+    if !id.is_null()
+        && let Ok(id) = unsafe { CStr::from_ptr(id) }.to_str()
+    {
+        TOOLBAR_ACTIONS.lock().unwrap().push(id.to_owned());
+        repaint();
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub fn take_toolbar_actions() -> Vec<String> {
+    std::mem::take(&mut *TOOLBAR_ACTIONS.lock().unwrap())
+}
+
+#[cfg(target_os = "ios")]
+pub fn vertical_toolbar_available() -> bool {
+    unsafe extern "C" {
+        fn nabi_ios_vertical_toolbar_available() -> bool;
+    }
+    unsafe { nabi_ios_vertical_toolbar_available() }
+}
+
+#[cfg(target_os = "ios")]
+pub fn set_vertical_toolbar_items(json: &[u8]) {
+    unsafe extern "C" {
+        fn nabi_ios_set_toolbar_items(bytes: *const u8, length: usize);
+    }
+    unsafe {
+        nabi_ios_set_toolbar_items(json.as_ptr(), json.len());
+    }
 }
 
 /// Native dialogs use the same active language as the Rust UI, including on
@@ -279,6 +326,75 @@ pub fn store() -> Result<Store, String> {
     let defaults = crate::core::photo_library::IOS_DEFAULTS;
     store.initialize_photo_bookmarks(&paths.data.join("document-sources"), defaults)?;
     Ok(store)
+}
+
+#[cfg(target_os = "ios")]
+pub fn pinned_bookmark() -> Option<PathBuf> {
+    Some(
+        PATHS
+            .get()?
+            .data
+            .join("document-sources")
+            .join(crate::core::photo_library::IOS_LIBRARY),
+    )
+}
+
+/// Read the first locally available Photos thumbnail on the library worker.
+#[cfg(target_os = "ios")]
+pub fn collection_cover(id: &str, edge: u32) -> Option<egui::ColorImage> {
+    unsafe extern "C" {
+        fn nabi_photo_collection_thumbnail(
+            source: *const c_char,
+            edge: u32,
+            rgba: *mut u8,
+            capacity: usize,
+            width: *mut u32,
+            height: *mut u32,
+            supported: unsafe extern "C" fn(*const c_char) -> bool,
+        ) -> i32;
+    }
+    unsafe extern "C" fn supported(name: *const c_char) -> bool {
+        !name.is_null()
+            && unsafe { CStr::from_ptr(name) }
+                .to_str()
+                .is_ok_and(|name| crate::core::media::is_supported(Path::new(name)))
+    }
+    if !crate::core::photo_library::is_ios(id) || !(1..=256).contains(&edge) {
+        return None;
+    }
+    let status = photo_status();
+    let revision = access_revision();
+    let current = || {
+        status == photo_status()
+            && revision == access_revision()
+            && (status == crate::core::ios_access::PhotoStatus::Authorized
+                || !photo_validation_pending())
+    };
+    if !status.readable() || !current() {
+        return None;
+    }
+    let id = std::ffi::CString::new(id).ok()?;
+    let mut rgba = vec![0; edge as usize * edge as usize * 4];
+    let (mut width, mut height) = (0, 0);
+    let result = unsafe {
+        nabi_photo_collection_thumbnail(
+            id.as_ptr(),
+            edge,
+            rgba.as_mut_ptr(),
+            rgba.len(),
+            &mut width,
+            &mut height,
+            supported,
+        )
+    };
+    if result != 0 || !(1..=edge).contains(&width) || !(1..=edge).contains(&height) || !current() {
+        return None;
+    }
+    let size = [width as usize, height as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        &rgba[..size[0] * size[1] * 4],
+    ))
 }
 
 pub fn sample_path() -> Option<PathBuf> {
@@ -703,6 +819,38 @@ pub fn safe_area() -> [f32; 4] {
     result
 }
 
+/// Active folds or occlusions in physical pixels relative to the full window.
+/// A separating crease may have zero width or height.
+pub fn reserved_regions() -> Vec<egui::Rect> {
+    RESERVED_REGIONS.lock().unwrap().clone()
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn nabi_mobile_reserved_regions_changed(bounds: *const f32, count: usize) {
+    let values = if count == 0 {
+        &[]
+    } else {
+        // Both hosts pass four contiguous floats per rectangle for this call.
+        unsafe { std::slice::from_raw_parts(bounds, count * 4) }
+    };
+    let regions: Vec<_> = values
+        .chunks_exact(4)
+        .filter(|r| {
+            r.iter().all(|v| v.is_finite())
+                && r[0] <= r[2]
+                && r[1] <= r[3]
+                && (r[0] < r[2] || r[1] < r[3])
+        })
+        .map(|r| egui::Rect::from_min_max(egui::pos2(r[0], r[1]), egui::pos2(r[2], r[3])))
+        .collect();
+    let mut current = RESERVED_REGIONS.lock().unwrap();
+    if *current != regions {
+        *current = regions;
+        drop(current);
+        repaint();
+    }
+}
+
 #[cfg(target_os = "android")]
 #[derive(Clone, Copy, Debug)]
 pub struct HdrDisplay {
@@ -741,6 +889,11 @@ pub fn keep_awake(enabled: bool) {
         nabi_mobile_keep_awake(enabled);
     }
 }
+pub fn output_source(id: &str, label: &str) -> Result<PathBuf, String> {
+    let paths = PATHS.get().ok_or("Mobile host is not initialized")?;
+    crate::core::documents::create_empty_source(&paths.data.join("document-sources"), id, label)
+}
+
 pub fn pick_folder() {
     unsafe {
         nabi_mobile_pick_folder();
@@ -968,6 +1121,16 @@ pub fn take_share_error() -> Option<String> {
     SHARE_ERROR.lock().unwrap().take()
 }
 
+pub(crate) fn conversion_temp() -> std::io::Result<tempfile::NamedTempFile> {
+    let paths = PATHS
+        .get()
+        .filter(|p| p.cache.is_absolute())
+        .ok_or_else(|| std::io::Error::other("Cache unavailable"))?;
+    tempfile::Builder::new()
+        .prefix("image-conversion-")
+        .tempfile_in(&paths.cache)
+}
+
 pub fn settings_export_path() -> Result<PathBuf, String> {
     let cache = &PATHS
         .get()
@@ -1179,7 +1342,7 @@ extern "C" fn nabi_mobile_export_result(saved: bool) {
     }
 }
 
-fn import_fd(fd: i32, name: &str) -> bool {
+fn import_fd_with_token(fd: i32, name: &str, _token: Option<String>) -> bool {
     if fd < 0 {
         import_error("The selected document could not be opened.".into());
         return false;
@@ -1204,8 +1367,18 @@ fn import_fd(fd: i32, name: &str) -> bool {
     let Some(Ok(batch)) = pending.as_mut() else {
         return false;
     };
+    #[cfg(target_os = "ios")]
+    let previous_count = batch.files().len();
     match batch.add_with_modified(name, source, modified) {
         Ok(more) => {
+            #[cfg(target_os = "ios")]
+            if batch.files().len() > previous_count
+                && let Some(token) = _token
+            {
+                batch
+                    .original_tokens
+                    .insert(batch.files().last().unwrap().clone(), token);
+            }
             #[cfg(target_os = "android")]
             {
                 more && ANDROID_OPEN.current(request)
@@ -1220,6 +1393,26 @@ fn import_fd(fd: i32, name: &str) -> bool {
             false
         }
     }
+}
+
+fn import_fd(fd: i32, name: &str) -> bool {
+    import_fd_with_token(fd, name, None)
+}
+
+#[cfg(target_os = "ios")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn nabi_import_bookmarked_file(
+    fd: i32,
+    name: *const c_char,
+    bookmark: *const c_char,
+) -> bool {
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
+    let token = (!bookmark.is_null()).then(|| {
+        unsafe { CStr::from_ptr(bookmark) }
+            .to_string_lossy()
+            .into_owned()
+    });
+    import_fd_with_token(fd, &name, token)
 }
 
 #[unsafe(no_mangle)]
@@ -1244,6 +1437,7 @@ unsafe extern "C" fn nabi_mobile_import_deferred(
     modified: f64,
     resource_type: i32,
     content_modified: f64,
+    delete_token: *const c_char,
 ) -> bool {
     use std::{
         ffi::{CString, c_void},
@@ -1303,6 +1497,12 @@ unsafe extern "C" fn nabi_mobile_import_deferred(
             modified,
         )
     });
+    let original_token = (!delete_token.is_null()).then(|| {
+        unsafe { CStr::from_ptr(delete_token) }
+            .to_string_lossy()
+            .into_owned()
+    });
+    let previous_count = batch.files().len();
     match batch.add_deferred_with_cache(
         &name,
         bytes,
@@ -1330,7 +1530,15 @@ unsafe extern "C" fn nabi_mobile_import_deferred(
             }
         }),
     ) {
-        Ok(more) => more,
+        Ok(more) => {
+            if batch.files().len() > previous_count
+                && let Some(original_token) = original_token
+            {
+                let path = batch.files().last().unwrap().clone();
+                batch.original_tokens.insert(path, original_token);
+            }
+            more
+        }
         Err(error) => {
             *pending = Some(Err(error));
             false
@@ -1389,11 +1597,21 @@ unsafe extern "C" fn nabi_mobile_import_deferred_utf16(
     }
 }
 
-/// Full photo access was lost; earlier MediaStore identities stop matching.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-extern "C" fn nabi_android_media_access_changed() {
-    super::android_media::access_changed();
+unsafe extern "C" fn nabi_android_supports_image(name: *const u16, length: usize) -> bool {
+    let name = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name, length) });
+    crate::core::media::is_supported(Path::new(&name))
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+extern "C" fn nabi_android_media_changed(full_access_lost: bool) {
+    if full_access_lost {
+        super::android_media::access_changed();
+    }
+    super::android_media::collection_changed();
+    repaint();
 }
 
 #[cfg(target_os = "android")]
@@ -1595,4 +1813,23 @@ pub fn clipboard(ctx: &egui::Context) {
             }
         })
     });
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn delete_originals(source: &str, folder: bool, tokens: &[String]) -> Vec<i32> {
+    unsafe extern "C" {
+        fn nabi_delete_originals(json: *const u8, len: usize, results: *mut i32, count: usize);
+    }
+    let mut results = vec![3; tokens.len()];
+    if let Ok(json) = serde_json::to_vec(&(source, folder, tokens)) {
+        unsafe {
+            nabi_delete_originals(
+                json.as_ptr(),
+                json.len(),
+                results.as_mut_ptr(),
+                results.len(),
+            )
+        };
+    }
+    results
 }

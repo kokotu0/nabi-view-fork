@@ -50,15 +50,18 @@ impl Viewer {
         }
         // A fullscreen tap always returns to the normal viewer, even over
         // metadata or a letterbox. A swipe/pinch must never count as this tap.
+        let clicked = ctx.input(|i| i.focused && i.pointer.any_click());
+        let follows_fullscreen_exit =
+            clicked && std::mem::take(&mut self.last_tap_exited_fullscreen);
         if self.fullscreen
+            && !self.overlay_open()
+            && !self.settings_open
+            && !ctx.any_popup_open()
             && !self.touch_gesture.was_multiple()
-            && ctx.input(|i| i.focused && i.pointer.any_click())
+            && clicked
         {
             self.run("fullscreen", ctx);
-            // A menu opened by a long press is drawn after the canvas. Close
-            // it now so this same tap cannot run its fullscreen tile again.
-            self.menu_open = false;
-            egui::Popup::close_all(ctx);
+            self.last_tap_exited_fullscreen = true;
             self.touch_gesture.cancel();
             self.mobile_swipe = None;
             return;
@@ -159,13 +162,13 @@ impl Viewer {
             // Native touch-up also sends PointerGone in this frame. The
             // interaction position survives it; latest_pos does not.
             if let Some(end) = ctx.pointer_interact_pos() {
-                if let Some(forward) = self.touch_gesture.finish(end, self.settings.rtl) {
+                if let Some(forward) = self.touch_gesture.finish(end) {
                     if self.settings.touch.swipe_navigation {
                         self.finish_mobile_swipe(ctx, Some(forward));
                     }
                 } else {
                     self.finish_mobile_swipe(ctx, None);
-                    if !multiple && response.double_clicked() {
+                    if !multiple && response.double_clicked() && !follows_fullscreen_exit {
                         let action = self.settings.touch.double_tap.clone();
                         self.mouse_click(ctx, &action);
                     }

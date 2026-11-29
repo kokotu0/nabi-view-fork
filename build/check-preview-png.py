@@ -27,5 +27,5 @@ assert dimensions and all(0 < value <= bound for value in dimensions), dimension
 assert metadata["Thumb::URI"].startswith("file:///"), metadata
 assert int(metadata["Thumb::MTime"]) >= 0
 assert int(metadata["Thumb::Size"]) > 0
-assert metadata["Software"] == "NABI VIEW"
+assert metadata["Software"] == "NABI View"
 print(f"Thumbnail {dimensions[0]}x{dimensions[1]}, CRCs and freedesktop source metadata passed.")

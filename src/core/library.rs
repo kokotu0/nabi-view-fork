@@ -50,7 +50,7 @@ pub struct Entry {
     pub kind: Kind,
     pub folder: PathBuf,
     /// The saved page while it exists, otherwise the folder's first image.
-    /// Opening the entry starts here and the thumbnail shows it.
+    /// Opening the entry starts here. Mobile folder covers are independent.
     pub image: Option<PathBuf>,
     /// Bookmark title; the folder name is shown without one.
     pub name: Option<String>,
@@ -218,6 +218,10 @@ pub(crate) fn decode_thumbnail(image: &Path) -> Result<egui::ColorImage, String>
     #[cfg(not(any(target_os = "ios", target_os = "android", test)))]
     let local = image.to_owned();
     let image = local.as_path();
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    if crate::core::documents::has_provider_thumbnail(image) {
+        return crate::core::documents::provider_thumbnail(image, THUMBNAIL_EDGE, &|| true);
+    }
     let frame = match archive::split(image) {
         // Only this page is extracted, and only while it is decoded.
         Some((file, inner)) => {

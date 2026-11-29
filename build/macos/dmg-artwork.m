@@ -40,7 +40,7 @@ static NSBitmapImageRep *render(NSInteger scale, NSString *iconPath, BOOL previe
     [color(0.92, 0.95, 0.92) setFill];
     [hill fill];
 
-    text(@"NABI VIEW", 53, 30, NSFontWeightSemibold, color(0.16, 0.24, 0.21));
+    text(@"NABI View", 53, 30, NSFontWeightSemibold, color(0.16, 0.24, 0.21));
     text(@"Drag to Applications to install", 99, 15, NSFontWeightRegular, color(0.39, 0.46, 0.42));
     for (NSNumber *x in @[@180, @480]) {
         NSRect pad = NSMakeRect(x.doubleValue - 78, 158, 156, 160);
@@ -66,7 +66,7 @@ static NSBitmapImageRep *render(NSInteger scale, NSString *iconPath, BOOL previe
             [[NSImage alloc] initWithContentsOfFile:@"/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/ApplicationsFolderIcon.icns"]
                 ?: [NSImage imageNamed:NSImageNameFolder]
         ];
-        NSArray<NSString *> *names = @[@"NABI VIEW", @"Applications"];
+        NSArray<NSString *> *names = @[@"NABI View", @"Applications"];
         for (NSUInteger i = 0; i < 2; ++i) {
             CGFloat x = i == 0 ? 180 : 480;
             [icons[i] drawInRect:NSMakeRect(x - 56, 174, 112, 112) fromRect:NSZeroRect

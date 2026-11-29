@@ -283,7 +283,13 @@ pub fn localize_menu() {
         "services",
     ]
     .into_iter()
-    .map(|id| std::ffi::CString::new(crate::i18n::format(id, &[("application", "NABI VIEW")])).ok())
+    .map(|id| {
+        std::ffi::CString::new(crate::i18n::format(
+            id,
+            &[("application", crate::i18n::tr("app-name"))],
+        ))
+        .ok()
+    })
     .collect();
     let Some(titles) = titles else {
         return;

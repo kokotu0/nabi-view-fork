@@ -65,7 +65,7 @@ fn recent_overlay_keeps_emptied_folder_and_opens_first_image() {
     window.click(row.rect.center());
     window.reveal_controls();
     window.wait_for("2.png");
-    window.wait_for("1 / 2");
+    window.wait_for("(1/2)");
     assert!(
         window.draw(None).1,
         "The first image must actually be painted"
@@ -195,8 +195,9 @@ fn empty_window_returns_to_menu_after_dismissing_recent_overlay() {
     }
     window.time += 0.3;
     let (text, image) = window.draw(None);
-    // Both lists fit side by side under their headings, without tabs.
+    // Both lists fit side by side under the Open heading, without tabs.
     for label in [
+        crate::i18n::tr("open"),
         crate::i18n::test_tr("Recent"),
         crate::i18n::tr("bookmarks"),
         crate::i18n::test_tr("Recently opened items will appear here."),
@@ -226,7 +227,7 @@ fn empty_window_returns_to_menu_after_dismissing_recent_overlay() {
     assert!((overlay.center() - window.screen_size.to_pos2() / 2.).length() < 2.);
     assert!(window.paint.iter().any(|s| {
         matches!(&s.shape, Shape::Rect(r)
-            if r.fill == Color32::from_rgba_unmultiplied(21, 23, 25, 250) && r.rect == overlay)
+            if r.fill == Color32::from_rgba_unmultiplied(36, 40, 44, 250) && r.rect == overlay)
     }));
     window.draw(Some(Key::Escape));
     assert!(
@@ -411,12 +412,12 @@ fn recent_overlay_resizes_scrolls_and_removes_only_selected_history() {
 fn recent_overlay_blocks_background_and_opens_a_folder_in_an_empty_window() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::H));
     window.click(window.titlebar_icon("menu").rect.center());
     let recent = window
         .ctx
-        .read_response(egui::Id::unique(("menu-command", "recent")))
+        .read_response(egui::Id::unique(("menu-command", "open")))
         .unwrap();
     window.click(recent.rect.center());
     for key in [Key::ArrowRight, Key::Delete, Key::F] {
@@ -478,7 +479,7 @@ fn centered_icon_menu_scrolls_and_executes_without_background_input() {
     });
     window.screen_size = egui::vec2(520., 360.);
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     let focused_texture = window.photo_texture();
     window.draw(Some(Key::H));
     window.click(window.titlebar_icon("menu").rect.center());
@@ -521,7 +522,15 @@ fn centered_icon_menu_scrolls_and_executes_without_background_input() {
             if text.galley.job.text == "Menu")),
             size.x <= 600.
         );
-        for id in ["maximize", "minimize", "close-window", "close-all"] {
+        for id in [
+            "maximize",
+            "minimize",
+            "close-window",
+            "close-all",
+            "folder",
+            "open-image",
+            "recent",
+        ] {
             assert!(
                 window
                     .ctx
@@ -541,9 +550,10 @@ fn centered_icon_menu_scrolls_and_executes_without_background_input() {
             .paint
             .iter()
             .any(|s| matches!(&s.shape, Shape::Rect(r)
-        if r.fill == Color32::from_rgba_unmultiplied(21, 23, 25, 250) && r.rect == menu))
+        if r.fill == Color32::from_rgba_unmultiplied(36, 40, 44, 250) && r.rect == menu))
     );
-    assert!(window.draw(None).0.contains("Recent"));
+    assert!(window.menu_tile("open").is_some());
+    assert!(window.menu_tile("settings").is_some());
     assert!(
         (menu.center() - window.screen_size.to_pos2() / 2.).length() < 2.,
         "Menu is not centered: {menu:?}"
@@ -555,12 +565,13 @@ fn centered_icon_menu_scrolls_and_executes_without_background_input() {
         .unwrap()
         .rect;
     assert!(
-        window
-            .paint
-            .iter()
-            .any(|s| matches!(&s.shape, Shape::Circle(c)
-        if open.contains(c.center) && c.stroke.width > 0.)),
-        "Missing image icon"
+        window.paint.iter().any(|shape| {
+            matches!(&shape.shape, Shape::Path(path)
+            if path.points.len() >= 6
+                && path.stroke.width > 0.
+                && path.points.iter().all(|&point| open.contains(point)))
+        }),
+        "Missing Open folder outline"
     );
     assert!(window.drag_pointer(menu.left_top() + egui::vec2(80., 24.), egui::vec2(30., 5.)));
     for key in [Key::ArrowRight, Key::T, Key::Delete, Key::F] {
@@ -604,35 +615,17 @@ fn centered_icon_menu_scrolls_and_executes_without_background_input() {
         focused_texture,
         "Menu wheel navigated the image"
     );
-    let fullscreen = window
-        .ctx
-        .read_response(egui::Id::unique(("menu-command", "fullscreen")))
-        .unwrap()
-        .rect;
-    assert!(
-        menu.contains_rect(fullscreen),
-        "Last commands cannot be reached by scrolling"
-    );
-    // Keep the output from the release frame, where the command is emitted.
-    let position = fullscreen.center();
-    window.pointer(position.x, position.y);
-    for pressed in [true, false] {
-        window.draw_events(
-            vec![Event::PointerButton {
-                pos: position,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            egui::Modifiers::NONE,
-        );
-    }
-    assert!(
-        window
-            .viewport_commands
-            .contains(&egui::ViewportCommand::Fullscreen(true))
-    );
-    assert!(!window.draw(None).0.contains("Open image"));
+    assert!(window.menu_tile("fullscreen").is_none());
+    assert!(window.menu_tile("select-all").is_none());
+    assert!(window.menu_tile("new-window").is_none());
+    assert!(window.menu_tile("check").is_none());
+    let undo = window.menu_tile("undo-trash").unwrap().rect;
+    assert!(menu.contains_rect(undo), "Last action should be reachable");
+    window.click(undo.center());
+    window.wait_for(crate::i18n::tr("there-are-no-images-to-restore"));
+    window.draw(None);
+    window.draw(None);
+    assert!(window.menu_tile("open").is_none());
 }
 
 #[test]
@@ -657,7 +650,7 @@ fn menu_and_recent_blank_space_moves_window_without_dismissing_or_activating_con
                 if recent {
                     let button = window
                         .ctx
-                        .read_response(egui::Id::unique(("menu-command", "recent")))
+                        .read_response(egui::Id::unique(("menu-command", "open")))
                         .unwrap();
                     window.click(button.rect.center());
                 }
@@ -724,9 +717,11 @@ fn centered_icon_menu_applies_view_mode_and_dismisses_with_close_or_backdrop() {
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::H));
     window.click(window.titlebar_icon("menu").rect.center());
+    // The centered overlay resolves its position after the first sizing pass.
+    window.draw(None);
     let width = window
         .ctx
         .read_response(egui::Id::unique(("menu-command", "width")))
@@ -734,7 +729,8 @@ fn centered_icon_menu_applies_view_mode_and_dismisses_with_close_or_backdrop() {
         .rect;
     window.click(width.center());
     assert_eq!(saved_viewer_settings(&window).view_mode, "width");
-    assert!(!window.draw(None).0.contains("Open image"));
+    window.draw(None);
+    assert!(window.menu_tile("open").is_none());
     for close_button in [true, false] {
         window.screen_size.x = if close_button { 520. } else { 1080. };
         for _ in 0..4 {
@@ -755,8 +751,9 @@ fn centered_icon_menu_applies_view_mode_and_dismisses_with_close_or_backdrop() {
             egui::pos2(24., 180.)
         };
         window.click(position);
+        window.draw(None);
         assert!(
-            !window.draw(None).0.contains("Open image"),
+            window.menu_tile("open").is_none(),
             "Dismiss failed (close_button={close_button})"
         );
         // Compact menus hide the viewer bars; settle their fade-in on return.
@@ -835,7 +832,7 @@ fn empty_menu_returns_from_settings_and_library_and_stays_on_backdrop_click() {
             .viewport_commands
             .contains(&egui::ViewportCommand::Close)
     );
-    for action in ["settings", "recent"] {
+    for action in ["settings", "open"] {
         let button = window
             .ctx
             .read_response(egui::Id::unique(("menu-command", action)))

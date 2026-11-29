@@ -24,6 +24,33 @@ pub(crate) const MEDIA_STORE_PARTIAL: i32 = 3;
 /// before then stop being valid at once, like a revoked iOS capability.
 static ACCESS_REVISION: AtomicU64 = AtomicU64::new(0);
 
+// Collection covers also change when photo membership or a limited grant changes.
+#[cfg(target_os = "android")]
+static COLLECTION_REVISION: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_os = "android")]
+pub(crate) fn collection_revision() -> u64 {
+    COLLECTION_REVISION.load(Ordering::Acquire)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn collection_changed() {
+    COLLECTION_REVISION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The host resolves built-in collections using the current MediaStore grant.
+#[cfg(target_os = "android")]
+pub(crate) fn collection_cover(id: &str, edge: u32) -> Option<eframe::egui::ColorImage> {
+    if !crate::core::photo_library::ANDROID
+        .iter()
+        .any(|(key, _)| *key == id)
+    {
+        return None;
+    }
+    let revision = collection_revision();
+    ffi::media_thumbnail(id, edge, &|| collection_revision() == revision).ok()
+}
+
 pub(crate) fn access_changed() {
     ACCESS_REVISION.fetch_add(1, Ordering::AcqRel);
 }

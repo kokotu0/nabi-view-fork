@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) fn background() -> Color32 {
-    Color32::from_rgba_unmultiplied(21, 23, 25, 250)
+    Color32::from_rgba_unmultiplied(SURFACE.r(), SURFACE.g(), SURFACE.b(), 250)
 }
 
 /// Up to this window width, overlays and settings fill the whole window.
@@ -16,6 +16,10 @@ pub(super) fn header(ui: &mut egui::Ui, title: &str, close_id: &str) -> bool {
     if !compact(ui.ctx()) {
         return false;
     }
+    title_row(ui, title, close_id)
+}
+
+pub(super) fn title_row(ui: &mut egui::Ui, title: &str, close_id: &str) -> bool {
     let mut close = false;
     crate::ui::direction::horizontal(ui, |ui| {
         ui.heading(tr(title));

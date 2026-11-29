@@ -23,7 +23,7 @@ impl Viewer {
     pub(super) fn draw_mobile_import_loading(&mut self, root: &mut egui::Ui) {
         let mut cancel = false;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(Color32::from_rgb(21, 23, 25)))
+            .frame(egui::Frame::NONE.fill(BAR))
             .show(root, |ui| {
                 let rect = ui.ctx().content_rect().intersect(ui.max_rect());
                 let center = rect.center();
@@ -77,7 +77,8 @@ impl Viewer {
         self.sorting.stamps = selection.sort_metadata();
         self.listing = None;
         self.folder_watch = None;
-        self.trash_history.clear();
+        self.checked.clear();
+        self.undo_history.clear();
         // A partial list must not overwrite saved source/recent metadata.
         self.library.remember = None;
         self.mobile_selection = Some(selection);
@@ -93,6 +94,8 @@ impl Viewer {
             .is_some_and(ImportBatch::is_seed)
         {
             self.cancel_library_preview();
+            self.checked.clear();
+            self.undo_history.clear();
             self.reset_view();
             self.folder = None;
             self.listing = None;
@@ -159,7 +162,7 @@ impl Viewer {
         if let Some(notice) = selection.notice() {
             self.last_error = notice;
         }
-        self.trash_history.clear();
+        self.undo_history.clear();
         self.library.remember = selection.source().map(|source| source.root.clone());
         self.mobile_selection = Some(selection);
         self.library_preview_import_accepted();
@@ -465,10 +468,7 @@ mod tests {
         assert_eq!(app.files, [large.clone(), small.clone(), unread.clone()]);
         assert!(app.touch_gesture.active());
         assert!(app.sorting.deferred_size_pending);
-        assert_eq!(
-            app.touch_gesture.finish(egui::pos2(100., 100.), false),
-            Some(true)
-        );
+        assert_eq!(app.touch_gesture.finish(egui::pos2(100., 100.)), Some(true));
         app.collect(&ctx);
         assert_eq!(app.files, [small.clone(), large.clone(), unread.clone()]);
         assert_eq!(app.files[app.focus_index], large);

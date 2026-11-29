@@ -15,9 +15,8 @@ impl Viewer {
                 egui::Event::PointerGone | egui::Event::WindowFocused(false)
             )
         });
-        if !input.focused || ctx.input(|i| i.focused) != input.focused || interrupted.is_some() {
-            self.canvas_drag = None;
-            self.held_button = None;
+        let was_focused = ctx.input(|i| i.focused);
+        if !input.focused || !was_focused || interrupted.is_some() {
             // PointerGone and focus loss do not release egui's held buttons.
             // Reset before processing re-entry movement, including a leave and
             // a new press arriving together in the same native event batch.
@@ -31,8 +30,6 @@ impl Viewer {
                 || input.events[..cutoff]
                     .iter()
                     .any(|event| matches!(event, egui::Event::PointerGone));
-            ctx.input_mut(|i| i.pointer = egui::PointerState::default());
-            ctx.stop_dragging();
             let mut index = 0;
             input.events.retain(|event| {
                 let stale = index < cutoff
@@ -46,6 +43,15 @@ impl Viewer {
                 index += 1;
                 !stale
             });
+            // The first unfocused pass releases the old press. Subsequent
+            // passes only discard stray pointer input; synthesizing a release
+            // on every pass makes egui immediately request another one.
+            if !was_focused && !input.focused {
+                return;
+            }
+            self.canvas_drag = None;
+            ctx.input_mut(|i| i.pointer = egui::PointerState::default());
+            ctx.stop_dragging();
             // With the button state already cleared, this release cannot click.
             // It also clears egui's old potential click target before a new press.
             input.events.insert(
@@ -103,7 +109,7 @@ impl Viewer {
         ]
         .into_iter()
         .find(|(button, action)| {
-            matches!(action.as_str(), "open" | "folder" | "recent")
+            matches!(action.as_str(), "open" | "open-image" | "folder")
                 && command_supported(action)
                 && ctx.input(|i| i.pointer.button_clicked(*button))
         })
@@ -245,6 +251,31 @@ impl Viewer {
                 self.release_held_input();
                 continue;
             }
+            // Selection has priority over the viewer's other Escape actions.
+            // The matching undo remains reachable if an overlay stayed open.
+            if !self.shortcut_input_active() && self.command_available("clear-selection") {
+                let clear = key == Key::Escape
+                    && modifiers == egui::Modifiers::NONE
+                    && self.checked.len() >= 2;
+                let undo = !clear
+                    && (self.overlay_open() || self.settings_open)
+                    && self.bindings("undo-trash").contains(&chord)
+                    && self.undo_target().is_some_and(|i| {
+                        matches!(self.undo_history[i], checked_files::UndoEntry::Selection(_))
+                    });
+                if clear || undo {
+                    ctx.input_mut(|i| i.consume_key(modifiers, key));
+                    self.run(
+                        if clear {
+                            "clear-selection"
+                        } else {
+                            "undo-trash"
+                        },
+                        ctx,
+                    );
+                    continue;
+                }
+            }
             if key == Key::Escape {
                 // A popup may already have consumed Escape during egui's focus pass.
                 // Preserve its input-time state so this same press cannot close the viewer.
@@ -290,7 +321,7 @@ impl Viewer {
                 && !self.menu_open
                 && !self.library.clear_prompt
                 && !self.random_prompt
-                && let Some(id) = ["open", "folder", "recent"]
+                && let Some(id) = ["open", "open-image", "folder"]
                     .into_iter()
                     .find(|id| command_supported(id) && self.bindings(id).contains(&chord))
             {
@@ -372,9 +403,6 @@ impl Viewer {
                     (self.held_key.unwrap().2 - now).max(0.001),
                 ));
             }
-        }
-        if blocked || ctx.input(|i| !i.pointer.primary_down() && !i.pointer.any_released()) {
-            self.held_button = None;
         }
     }
 }

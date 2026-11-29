@@ -12,6 +12,11 @@ use eframe::egui;
 use std::path::Path;
 use std::path::PathBuf;
 
+#[cfg(target_os = "windows")]
+pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../../platforms/windows/nabi-icon-256.png");
+#[cfg(not(target_os = "windows"))]
+pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icons/png/nabi-icon-256.png");
+
 /// Touch UI for native phones/tablets or the resizable desktop mobile preview.
 pub(crate) fn is_mobile() -> bool {
     crate::core::NATIVE_MOBILE || mobile_ui::preview_enabled()
@@ -92,6 +97,7 @@ pub(crate) fn launch_viewer(path: Option<&Path>) -> Result<(), String> {
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn run_desktop() -> eframe::Result {
+    crate::platform::fonts::prepare();
     let mut args = std::env::args_os()
         .skip(1)
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"))
@@ -129,13 +135,9 @@ pub fn run_desktop() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/assets/icons/png/nabi-icon-256.png"
-                )))
-                .expect("bundled application icon"),
+                eframe::icon_data::from_png_bytes(APP_ICON_PNG).expect("bundled application icon"),
             )
-            .with_app_id("dev.nabi.NabiView")
+            .with_app_id("saro.nabi.view")
             .with_decorations(preview)
             // macOS shadows are independent of decorations and also persist
             // when our fullscreen bridge expands the existing window.
@@ -153,7 +155,7 @@ pub fn run_desktop() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "NABI VIEW",
+        "NABI View",
         options,
         Box::new(move |cc| {
             #[cfg(target_os = "windows")]
@@ -172,7 +174,7 @@ pub fn run_desktop() -> eframe::Result {
             for extra in paths {
                 viewer.new_window(Some(&extra));
             }
-            crate::platform::fonts::install(cc.egui_ctx.clone());
+            crate::platform::fonts::install(&cc.egui_ctx);
             Ok(Box::new(viewer))
         }),
     )
@@ -180,14 +182,15 @@ pub fn run_desktop() -> eframe::Result {
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 fn run_mobile(options: eframe::NativeOptions) -> eframe::Result {
+    crate::platform::fonts::prepare();
     let store = mobile::store();
     eframe::run_native(
-        "NABI VIEW",
+        "NABI View",
         options,
         Box::new(move |cc| {
             mobile::set_context(cc.egui_ctx.clone());
             let viewer = viewer::Viewer::new(cc, None, store);
-            crate::platform::fonts::install(cc.egui_ctx.clone());
+            crate::platform::fonts::install(&cc.egui_ctx);
             Ok(Box::new(viewer))
         }),
     )

@@ -1,5 +1,6 @@
 mod archive;
 mod chrome;
+mod convert_images;
 mod dpi;
 mod input;
 mod library;
@@ -185,6 +186,23 @@ impl TestWindow {
             .unwrap_or_else(|| panic!("Missing titlebar icon: {name}"))
     }
 
+    fn menu_tile(&self, action: &str) -> Option<egui::Response> {
+        self.ctx
+            .read_response(egui::Id::unique(("menu-command", action)))
+    }
+
+    fn open_settings(&mut self) {
+        if self.menu_tile("settings").is_none() {
+            self.reveal_controls();
+            self.click(self.titlebar_icon("menu").rect.center());
+        }
+        self.draw(None);
+        let tile = self
+            .menu_tile("settings")
+            .expect("Missing Settings menu tile");
+        self.click(tile.rect.center());
+    }
+
     fn click(&mut self, position: egui::Pos2) {
         self.pointer(position.x, position.y);
         for pressed in [true, false] {
@@ -281,7 +299,8 @@ impl TestWindow {
         id != egui::TextureId::default()
             && !crate::ui::transparency::is_backdrop(&self.ctx, id)
             && self.ctx.tex_manager().read().meta(id).is_some_and(|meta| {
-                meta.name != "nabi-app-icon" && !meta.name.starts_with("library-thumbnail-")
+                !matches!(meta.name.as_str(), "nabi-app-icon" | "nabi-toolbar-icon")
+                    && !meta.name.starts_with("library-thumbnail-")
             })
     }
 
@@ -328,7 +347,9 @@ impl TestWindow {
         modifiers: egui::Modifiers,
     ) -> (String, bool) {
         self.time += 1. / 60.;
-        events.insert(0, Event::ModifiersChanged(modifiers));
+        if self.ctx.input(|input| input.modifiers != modifiers) {
+            events.insert(0, Event::ModifiersChanged(modifiers));
+        }
         let mut input = egui::RawInput {
             time: Some(self.time),
             focused: self.focused,
@@ -476,6 +497,22 @@ impl TestWindow {
         );
     }
 
+    fn assert_contiguous_rows(&self, fills: &[Color32], count: usize) {
+        let rows: Vec<_> = self
+            .paint
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Rect(row) if fills.contains(&row.fill) => Some(row.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), count);
+        for pair in rows.windows(2) {
+            assert_eq!(pair[0].left_bottom(), pair[1].left_top());
+            assert_eq!(pair[0].right_bottom(), pair[1].right_top());
+        }
+    }
+
     fn wait_for(&mut self, label: &str) {
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
@@ -525,16 +562,12 @@ fn key_event(key: Key, pressed: bool, repeat: bool, modifiers: egui::Modifiers) 
 }
 
 fn focused_thumbnail_pages(window: &TestWindow) -> Vec<usize> {
-    let accent = Color32::from_rgb(204, 232, 165);
+    let accent = Color32::from_rgb(120, 185, 222);
     let mut pages: Vec<_> = window
         .paint
         .iter()
         .filter_map(|shape| match &shape.shape {
-            Shape::Rect(r)
-                if r.fill == accent
-                    && r.rect.size() == egui::vec2(69., 61.)
-                    && r.rect.top() >= window.screen_size.y - 123. =>
-            {
+            Shape::Rect(r) if r.fill == accent && r.rect.size() == egui::vec2(69., 61.) => {
                 let page = window.paint.iter().find_map(|shape| match &shape.shape {
                     Shape::Text(text) if r.rect.contains(text.visual_bounding_rect().center()) => {
                         text.galley.job.text.parse::<usize>().ok()
@@ -765,7 +798,7 @@ fn add_shortcut_row(window: &mut TestWindow, key: Key, action_title: &str) {
 fn record_new_shortcut_row(window: &mut TestWindow, key: Key, action_title: &str) {
     window.click(window.label_position("+ Add"));
     window.wait_for("Add shortcut");
-    choose_shortcut_action(window, "Open image", action_title);
+    choose_shortcut_action(window, crate::i18n::tr("open"), action_title);
     window.click(window.label_position("Record key combination"));
     window.draw(Some(key));
 }

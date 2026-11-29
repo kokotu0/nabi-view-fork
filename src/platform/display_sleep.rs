@@ -167,12 +167,12 @@ mod linux_bus {
                         proxy
                             .call(
                                 "Inhibit",
-                                &("dev.nabi.NabiView", 0u32, "Viewing images", 8u32),
+                                &("saro.nabi.view", 0u32, "Viewing images", 8u32),
                             )
                             .await
                     } else {
                         proxy
-                            .call("Inhibit", &("dev.nabi.NabiView", "Viewing images"))
+                            .call("Inhibit", &("saro.nabi.view", "Viewing images"))
                             .await
                     }
                 }

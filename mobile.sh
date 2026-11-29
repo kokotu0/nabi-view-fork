@@ -14,7 +14,7 @@ case "$platform" in
     ipad) exec sh "$project_dir/build/ios.sh" --tablet "$@" ;;
     android) exec sh "$project_dir/build/android.sh" "$@" ;;
     -h|--help)
-        printf '%s\n' 'NABI VIEW 모바일 실행' \
+        printf '%s\n' '나비 뷰 모바일 실행' \
             '  ./mobile.sh preview              데스크톱에서 모바일 화면 배치 확인' \
             '  ./mobile.sh ios                  iPhone/iPad 시뮬레이터 빌드·설치·실행' \
             '  ./mobile.sh iphone               iPhone 시뮬레이터에서 실행' \

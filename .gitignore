@@ -4,6 +4,7 @@ target
 
 # OS and local editor state
 .DS_Store
+._*
 Thumbs.db
 Desktop.ini
 .idea
@@ -100,11 +101,16 @@ opencode.jsonc
 *.py[cod]
 *.rs.bk
 
-# Mobile IDE state and generated Android output
+# Mobile IDE state and build output
 **/.gradle
 **/local.properties
 **/xcuserdata/
 *.xcuserstate
+DerivedData/
+*.xcresult/
+*.xcarchive/
+/platforms/android/.kotlin/
+/platforms/android/app/.cxx/
+/platforms/android/app/.externalNativeBuild/
 /platforms/android/app/build/
 /platforms/android/build/
-/platforms/android/gradle.properties

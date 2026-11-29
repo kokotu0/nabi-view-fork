@@ -46,8 +46,10 @@ class WorkspaceCreditsTests(unittest.TestCase):
 
     def test_vendor_dependencies_do_not_become_direct_app_credits(self):
         entries = json.loads(notices.direct_dependencies(self.metadata()))
-        cargo_names = {entry["name"] for entry in entries if entry["version"]}
-        self.assertEqual(cargo_names, {"image", "epaint", "egui-wgpu"})
+        names = {entry["name"] for entry in entries if entry["version"]}
+        cargo_names = {pkg["name"] for pkg in self.metadata()["packages"]}
+        self.assertEqual(names & cargo_names, {"image", "epaint", "egui-wgpu"})
+        self.assertEqual(names - cargo_names, {"AndroidX Core", "AndroidX WindowManager Java"})
 
 
 if __name__ == "__main__":

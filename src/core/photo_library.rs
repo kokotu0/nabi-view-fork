@@ -7,8 +7,9 @@ pub(crate) const ANDROID: &[(&str, &str)] = &[
     ("nabi-android-pictures", "photo-pictures"),
     ("nabi-android-screenshots", "photo-screenshots"),
 ];
+pub(crate) const IOS_LIBRARY: &str = "nabi-ios-library";
 pub(crate) const IOS: &[(&str, &str)] = &[
-    ("nabi-ios-library", "photo-library"),
+    (IOS_LIBRARY, "photo-library"),
     ("nabi-ios-screenshots", "photo-screenshots"),
     ("nabi-ios-favorites", "photo-favorites"),
 ];

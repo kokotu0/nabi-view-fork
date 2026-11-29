@@ -26,6 +26,8 @@ const SOURCE_LIMIT: u64 = 1024 * 1024;
 mod deferred;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) use deferred::retain_deferred;
+#[cfg(target_os = "ios")]
+pub(crate) use deferred::retire_deleted_copy;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) use deferred::{
     ProviderCache, ProviderIdentity, can_warm_thumbnail, deferred_size, deferred_stamp,
@@ -260,6 +262,8 @@ pub(crate) struct ImportBatch {
     skipped: usize,
     truncated: bool,
     source: Option<SourceRecord>,
+    #[cfg(target_os = "ios")]
+    pub(crate) original_tokens: HashMap<PathBuf, String>,
     requested: Option<PathBuf>,
     seed: bool,
     #[cfg(any(target_os = "ios", test))]
@@ -321,6 +325,8 @@ impl ImportBatch {
             skipped: 0,
             truncated: false,
             source: None,
+            #[cfg(target_os = "ios")]
+            original_tokens: HashMap::new(),
             requested: None,
             seed: false,
             #[cfg(any(target_os = "ios", test))]

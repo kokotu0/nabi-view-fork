@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Map the shared tile to the central 72dp of the 108dp adaptive layer. -->
+<!-- The mask's alpha preserves the mountain ridges when the launcher applies its tint. -->
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
     android:inset="16.6667%">
-    <bitmap android:src="@drawable/nabi_launcher_artwork"
-        android:gravity="fill" android:filter="true"
-        android:tint="@android:color/black" android:tintMode="src_in" />
+    <bitmap android:src="@drawable/nabi_launcher_monochrome"
+        android:gravity="fill" android:filter="true" />
 </inset>

@@ -380,6 +380,8 @@ impl Viewer {
         self.ios_access.snapshot = None;
         self.remember_page();
         self.reset_view();
+        self.checked.clear();
+        self.undo_history.clear();
         self.folder = None;
         self.listing = None;
         self.folder_watch = None;
@@ -694,6 +696,7 @@ impl Viewer {
         }
         let mut access_changed = mobile::take_access_changed();
         if mobile::take_access_resumed() {
+            self.library.refresh_collection_covers();
             self.ios_access.resume_pending = true;
             if self
                 .ios_access

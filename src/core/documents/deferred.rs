@@ -237,6 +237,17 @@ pub(crate) fn provider_thumbnail(
     Ok(image)
 }
 
+#[cfg(target_os = "ios")]
+pub(crate) fn retire_deleted_copy(path: &Path) {
+    let entry = entries().lock().unwrap().remove(path);
+    if let Some(entry) = entry {
+        // Any in-flight writer must finish before unlink. A retained reader can
+        // no longer start another copy after the native original is deleted.
+        *entry.loaded.lock().unwrap() = true;
+    }
+    let _ = std::fs::remove_file(path);
+}
+
 /// Materializes only registered private placeholders; ordinary files are a no-op.
 pub(crate) fn materialize(path: &Path, live: &dyn Fn() -> bool) -> Result<(), String> {
     let entry = entries().lock().unwrap().get(path).cloned();

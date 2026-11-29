@@ -123,7 +123,7 @@ for key, value in expected.items():
     if properties.get(key) != value:
         raise SystemExit(f"Archive {key} does not match this export configuration; create a matching signed archive.")
 PY
-    codesign --verify --strict "$out/NabiView.xcarchive/Products/Applications/NABI VIEW.app"
+    codesign --verify --strict "$out/NabiView.xcarchive/Products/Applications/NABI View.app"
     python3 - "$staging/ExportOptions.plist" <<'PY'
 import os, plistlib, sys
 options = {

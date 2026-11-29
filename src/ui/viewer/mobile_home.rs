@@ -9,34 +9,21 @@ impl Viewer {
             egui::Id::unique(("titlebar", "home")),
             egui::Sense::click(),
         );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, tr("recent-and-bookmarks"))
-        });
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("open")));
         if response.hovered() || response.has_focus() {
             ui.painter().rect_filled(target, 6., Color32::from_gray(48));
         }
         if response.has_focus() {
-            ui.painter().rect_stroke(
-                target.shrink(1.),
-                5.,
-                egui::Stroke::new(1., ACCENT),
-                egui::StrokeKind::Inside,
-            );
+            focus_ring(ui.painter(), target);
         }
         ui.painter().image(
-            self.app_icon.id(),
+            self.toolbar_icon.id(),
             Rect::from_center_size(target.center(), Vec2::splat(24.)),
             uv(),
             Color32::WHITE,
         );
-        if chrome_icons::tooltip(
-            response,
-            "recent-and-bookmarks",
-            &self.shortcut_text("recent"),
-        )
-        .clicked()
-        {
-            self.run("recent", ui.ctx());
+        if chrome_icons::tooltip(response, "open", &self.shortcut_text("open")).clicked() {
+            self.run("open", ui.ctx());
         }
     }
 

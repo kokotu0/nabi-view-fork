@@ -12,6 +12,18 @@
     "url": "https://github.com/rust-mobile/android-activity"
   },
   {
+    "name": "AndroidX Core",
+    "version": "1.8.0",
+    "license": "Apache-2.0",
+    "url": "https://developer.android.com/jetpack/androidx/releases/core"
+  },
+  {
+    "name": "AndroidX WindowManager Java",
+    "version": "1.5.1",
+    "license": "Apache-2.0",
+    "url": "https://developer.android.com/jetpack/androidx/releases/window"
+  },
+  {
     "name": "cc",
     "version": "1.11.1",
     "license": "MIT OR Apache-2.0",

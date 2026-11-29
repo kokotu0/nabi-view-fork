@@ -70,7 +70,7 @@ def main():
     parser.add_argument("--check-toolchain", action="store_true",
                         help="Check the installed sandbox compiler against the pinned release")
     args = parser.parse_args()
-    manifest = json.loads((ROOT / "platforms/linux/dev.nabi.NabiView.json").read_text())
+    manifest = json.loads((ROOT / "platforms/linux/saro.nabi.view.json").read_text())
     version = validate_toolchain(manifest)
     if args.check_toolchain:
         actual = subprocess.check_output(["rustc", "--version"], text=True).split()
@@ -97,7 +97,7 @@ def main():
     subprocess.run(["cargo", "metadata", "--frozen", "--format-version=1"],
                    cwd=source, stdout=subprocess.DEVNULL, check=True)
     manifest["modules"][0]["sources"][0]["path"] = str(source)
-    output = staging / "dev.nabi.NabiView.json"
+    output = staging / "saro.nabi.view.json"
     output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(output)
 

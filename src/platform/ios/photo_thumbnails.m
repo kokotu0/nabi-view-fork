@@ -6,6 +6,9 @@
 #import <Photos/Photos.h>
 #import <UIKit/UIKit.h>
 #import "photo_thumbnails.h"
+#import "photo_snapshot.h"
+extern int nabi_mobile_photo_status(void);
+extern bool nabi_photos_is_collection(NSString *identifier);
 #include <math.h>
 #include <string.h>
 
@@ -60,7 +63,7 @@ static PHAsset *nabi_thumbnail_asset(NSString *token, NSString *name, int type,
     NSString *key = [asset.localIdentifier componentsSeparatedByString:@"/"].firstObject;
     NSString *currentName = selected ? [NSString stringWithFormat:@"%@-%@", key, selected.originalFilename] : nil;
     if (!selected || selected.type != type || ![currentName isEqualToString:name]
-            || !asset.modificationDate || asset.modificationDate.timeIntervalSince1970 != modified) {
+            || asset.modificationDate.timeIntervalSince1970 != modified) {
         *failure = NABI_PHOTO_THUMBNAIL_CHANGED; return nil;
     }
     return asset;
@@ -116,13 +119,12 @@ static BOOL nabi_thumbnail_rgba(UIImage *image, uint32_t edge, uint8_t *rgba,
 static int nabi_thumbnail_request(NSString *token, NSString *name, int resourceType,
                                   double modified, uint32_t edge, uint8_t *rgba,
                                   uint32_t *width, uint32_t *height,
-                                  bool (*live)(void *), void *context) {
-    if (!live(context)) return NABI_PHOTO_THUMBNAIL_CANCELLED;
-    NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 2.;
+                                  bool (^live)(void), NSTimeInterval deadline) {
+    if (!live()) return NABI_PHOTO_THUMBNAIL_CANCELLED;
     int failure = NABI_PHOTO_THUMBNAIL_UNAVAILABLE;
     PHAsset *asset = nabi_thumbnail_asset(token, name, resourceType, modified, &failure);
     if (!asset) return failure;
-    if (!live(context)) return NABI_PHOTO_THUMBNAIL_CANCELLED;
+    if (!live()) return NABI_PHOTO_THUMBNAIL_CANCELLED;
     if (NSProcessInfo.processInfo.systemUptime >= deadline) return NABI_PHOTO_THUMBNAIL_TIMEOUT;
     PHImageRequestOptions *options = [PHImageRequestOptions new];
     options.synchronous = NO; // Native async request keeps cancellation possible.
@@ -152,7 +154,7 @@ static int nabi_thumbnail_request(NSString *token, NSString *name, int resourceT
     UIImage *image = nil;
     int result = NABI_PHOTO_THUMBNAIL_UNAVAILABLE;
     for (;;) {
-        if (!live(context)) { result = NABI_PHOTO_THUMBNAIL_CANCELLED; break; }
+        if (!live()) { result = NABI_PHOTO_THUMBNAIL_CANCELLED; break; }
         if (NSProcessInfo.processInfo.systemUptime >= deadline) { result = NABI_PHOTO_THUMBNAIL_TIMEOUT; break; }
         [reply->lock lock];
         BOOL done = reply->completed;
@@ -171,12 +173,12 @@ static int nabi_thumbnail_request(NSString *token, NSString *name, int resourceT
     if (!image) return result;
     uint32_t w = 0, h = 0;
     if (!nabi_thumbnail_rgba(image, edge, rgba, &w, &h)) return NABI_PHOTO_THUMBNAIL_UNAVAILABLE;
-    if (!live(context)) return NABI_PHOTO_THUMBNAIL_CANCELLED;
+    if (!live()) return NABI_PHOTO_THUMBNAIL_CANCELLED;
     if (NSProcessInfo.processInfo.systemUptime >= deadline) return NABI_PHOTO_THUMBNAIL_TIMEOUT;
     // Refetch after rendering to catch deletion, permission revocation or edits
     // while PhotoKit was producing the result; the original PHAsset is a snapshot.
     if (!nabi_thumbnail_asset(token, name, resourceType, modified, &failure)) return failure;
-    if (!live(context)) return NABI_PHOTO_THUMBNAIL_CANCELLED;
+    if (!live()) return NABI_PHOTO_THUMBNAIL_CANCELLED;
     if (NSProcessInfo.processInfo.systemUptime >= deadline) return NABI_PHOTO_THUMBNAIL_TIMEOUT;
     *width = w; *height = h;
     return NABI_PHOTO_THUMBNAIL_OK;
@@ -203,10 +205,58 @@ int nabi_photo_thumbnail(const char *asset_token, const char *resource_name,
         int result;
         @try {
             result = nabi_thumbnail_request(token, name, resource_type, content_modified,
-                max_edge, rgba, width, height, live, context);
+                max_edge, rgba, width, height, ^bool { return live(context); },
+                NSProcessInfo.processInfo.systemUptime + 2.);
         } @finally {
             [gate unlock];
         }
         return result;
+    }
+}
+
+// The cover belongs to the collection, independently of any saved page or
+// imported batch. Use the same bounded fetch, resource and file type as Open.
+int nabi_photo_collection_thumbnail(const char *source, uint32_t edge, uint8_t *rgba,
+                                    size_t capacity, uint32_t *width, uint32_t *height,
+                                    bool (*supported)(const char *)) {
+    if (width) *width = 0;
+    if (height) *height = 0;
+    if (!source || !supported || !rgba || !width || !height || !edge || edge > 256
+            || capacity < (size_t)edge * edge * 4 || NSThread.isMainThread) {
+        return NABI_PHOTO_THUMBNAIL_INVALID;
+    }
+    @autoreleasepool {
+        NSString *identifier = [NSString stringWithUTF8String:source];
+        if (!identifier.length || !nabi_photos_is_collection(identifier)) return NABI_PHOTO_THUMBNAIL_INVALID;
+        int status = nabi_mobile_photo_status(); // Registers the change observer, never requests permission.
+        if (status != 3 && status != 4) return NABI_PHOTO_THUMBNAIL_UNAVAILABLE;
+        uint64_t revision = nabi_photo_snapshot_revision();
+        NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 2.;
+        bool (^current)(void) = ^bool {
+            return nabi_photo_snapshot_revision() == revision && nabi_mobile_photo_status() == status;
+        };
+        NSLock *gate = nabi_thumbnail_gate();
+        // A thumbnail-strip request from the preceding screen may still be finishing.
+        if (![gate lockBeforeDate:[NSDate dateWithTimeIntervalSinceNow:0.5]]) return NABI_PHOTO_THUMBNAIL_BUSY;
+        @try {
+            PHFetchResult<PHAsset *> *assets = nabi_photo_assets(identifier);
+            NSUInteger count = MIN((NSUInteger)1000, assets.count);
+            for (NSUInteger i = 0; i < count; i++) {
+                @autoreleasepool {
+                    if (!current()) return NABI_PHOTO_THUMBNAIL_CHANGED;
+                    if (NSProcessInfo.processInfo.systemUptime >= deadline) return NABI_PHOTO_THUMBNAIL_TIMEOUT;
+                    NSDictionary *entry = nabi_photo_entry(assets[i]);
+                    NSString *name = entry[@"name"];
+                    if (!name || !supported(name.UTF8String)) continue;
+                    int result = nabi_thumbnail_request(entry[@"token"], name, [entry[@"resource"] intValue],
+                        [entry[@"contentModified"] doubleValue], edge, rgba, width, height, current, deadline);
+                    if (result != NABI_PHOTO_THUMBNAIL_UNAVAILABLE) return result;
+                    // An asset whose thumbnail is only in iCloud can be skipped locally.
+                }
+            }
+            return NABI_PHOTO_THUMBNAIL_UNAVAILABLE;
+        } @finally {
+            [gate unlock];
+        }
     }
 }

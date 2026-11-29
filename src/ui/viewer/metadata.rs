@@ -314,7 +314,6 @@ impl PageInspector {
         let available = ui.available_height();
         egui::ScrollArea::vertical()
             .id_salt(("on-image-text", self.generation))
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .max_height(available)
             .auto_shrink([false, true])
             .show_viewport(&mut ui, |ui, viewport| {

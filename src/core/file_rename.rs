@@ -1,4 +1,5 @@
 //! Batch renaming in one folder, with preflight validation and no-clobber moves.
+use std::borrow::Cow;
 use std::{
     collections::HashMap,
     fs, io,
@@ -47,6 +48,39 @@ impl Error {
     }
 }
 
+// Unicode §3.12. Compose modern Hangul syllables only. Compatibility jamo,
+// isolated letters and unrelated combining marks retain their exact spelling.
+#[cfg(target_os = "macos")]
+fn filename_text(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(|c| matches!(c, 'ᅡ'..='ᅵ' | 'ᆨ'..='ᇂ')) {
+        return Cow::Borrowed(text);
+    }
+    let mut chars = text.chars().peekable();
+    let mut out = String::with_capacity(text.len());
+    while let Some(mut c) = chars.next() {
+        if ('ᄀ'..='ᄒ').contains(&c)
+            && let Some(vowel) = chars.next_if(|v| ('ᅡ'..='ᅵ').contains(v))
+        {
+            let leading = c as u32 - 'ᄀ' as u32;
+            let medial = vowel as u32 - 'ᅡ' as u32;
+            c = char::from_u32('가' as u32 + (leading * 21 + medial) * 28).unwrap();
+        }
+        if ('가'..='힣').contains(&c)
+            && (c as u32 - '가' as u32).is_multiple_of(28)
+            && let Some(final_jamo) = chars.next_if(|t| ('ᆨ'..='ᇂ').contains(t))
+        {
+            c = char::from_u32(c as u32 + (final_jamo as u32 - 0x11a7)).unwrap();
+        }
+        out.push(c);
+    }
+    Cow::Owned(out)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn filename_text(text: &str) -> Cow<'_, str> {
+    Cow::Borrowed(text)
+}
+
 impl Plan {
     pub fn new(paths: &[PathBuf]) -> Self {
         Self {
@@ -54,7 +88,10 @@ impl Plan {
                 .iter()
                 .map(|path| Entry {
                     source: path.clone(),
-                    target: path.clone(),
+                    target: path.file_name().and_then(|name| name.to_str()).map_or_else(
+                        || path.clone(),
+                        |name| path.with_file_name(filename_text(name).as_ref()),
+                    ),
                 })
                 .collect(),
         }
@@ -79,7 +116,7 @@ impl Plan {
                 index + 1,
                 width = digits.clamp(1, 20)
             );
-            entry.target = with_stem(&entry.source, &stem)?;
+            entry.target = with_stem(&entry.target, &stem)?;
         }
         Ok(next)
     }
@@ -88,22 +125,26 @@ impl Plan {
             return Ok(self.clone());
         }
         let mut next = self.clone();
+        let from = filename_text(from);
+        let to = filename_text(to);
         for entry in &mut next.entries {
             let stem = entry
                 .target
                 .file_stem()
                 .and_then(|v| v.to_str())
                 .ok_or_else(|| Error::new(&entry.source, "rename-invalid-name"))?;
-            entry.target = with_stem(&entry.source, &stem.replace(from, to))?;
+            if stem.contains(from.as_ref()) && from != to {
+                entry.target = with_stem(&entry.target, &stem.replace(from.as_ref(), &to))?;
+            }
         }
         Ok(next)
     }
 }
 fn with_stem(source: &Path, stem: &str) -> Result<PathBuf, Error> {
-    if stem.is_empty() {
+    if stem.is_empty() || stem.contains(['/', '\\']) {
         return Err(Error::new(source, "rename-invalid-name"));
     }
-    let mut name = std::ffi::OsString::from(stem);
+    let mut name = std::ffi::OsString::from(filename_text(stem).as_ref());
     if let Some(extension) = source.extension() {
         name.push(".");
         name.push(extension);
@@ -111,7 +152,16 @@ fn with_stem(source: &Path, stem: &str) -> Result<PathBuf, Error> {
     Ok(source.with_file_name(name))
 }
 
-fn valid_name(path: &Path) -> bool {
+fn same_extension(source: &Path, target: &Path) -> bool {
+    let (original, renamed) = (source.extension(), target.extension());
+    original == renamed
+        || original
+            .and_then(|e| e.to_str())
+            .zip(renamed.and_then(|e| e.to_str()))
+            .is_some_and(|(a, b)| filename_text(a) == b)
+}
+
+pub(crate) fn valid_name(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
         return false;
     };
@@ -164,11 +214,18 @@ fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
 pub(crate) struct CheckedPlan {
     pub plan: Plan,
     metadata: Vec<fs::Metadata>,
+    occupants: Vec<Option<usize>>,
+}
+
+pub(crate) fn name_key(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    filename_text(&name).to_lowercase()
 }
 
 pub(crate) fn check(plan: Plan, baseline: Option<&CheckedPlan>) -> Result<CheckedPlan, Error> {
     let folder = plan.entries.first().and_then(|e| e.source.parent());
     let mut sources = HashMap::new();
+    let mut source_names: HashMap<String, Vec<usize>> = HashMap::new();
     let mut names: HashMap<String, usize> = HashMap::new();
     let mut metadata = Vec::with_capacity(plan.entries.len());
     for (index, entry) in plan.entries.iter().enumerate() {
@@ -176,17 +233,15 @@ pub(crate) fn check(plan: Plan, baseline: Option<&CheckedPlan>) -> Result<Checke
             || entry.target.parent() != folder
             || sources.insert(entry.source.clone(), index).is_some()
             || (entry.source != entry.target
-                && (!valid_name(&entry.target)
-                    || entry.source.extension() != entry.target.extension()))
+                && (!valid_name(&entry.target) || !same_extension(&entry.source, &entry.target)))
         {
             return Err(Error::new(&entry.target, "rename-invalid-name"));
         }
-        let name = entry
-            .target
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
+        source_names
+            .entry(name_key(&entry.source))
+            .or_default()
+            .push(index);
+        let name = name_key(&entry.target);
         if let Some(previous) = names.insert(name, index)
             && (entry.source != entry.target
                 || plan.entries[previous].source != plan.entries[previous].target)
@@ -212,6 +267,7 @@ pub(crate) fn check(plan: Plan, baseline: Option<&CheckedPlan>) -> Result<Checke
         }
         metadata.push(stamp);
     }
+    let mut occupants = vec![None; plan.entries.len()];
     for (index, entry) in plan
         .entries
         .iter()
@@ -220,18 +276,20 @@ pub(crate) fn check(plan: Plan, baseline: Option<&CheckedPlan>) -> Result<Checke
     {
         match fs::symlink_metadata(&entry.target) {
             Ok(stamp) => {
-                // A source in this batch will vacate its name. Case-only changes
-                // on a case-insensitive volume are also safe through staging.
-                if !sources.contains_key(&entry.target)
-                    && !(entry
-                        .source
-                        .file_name()
-                        .zip(entry.target.file_name())
-                        .is_some_and(|(a, b)| {
-                            a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
-                        })
-                        && same_file(&metadata[index], &stamp))
+                // Directory entries can be returned with a different case or Unicode
+                // spelling from the destination on normalization-insensitive volumes.
+                let owner = sources.get(&entry.target).copied().or_else(|| {
+                    source_names
+                        .get(&name_key(&entry.target))?
+                        .iter()
+                        .copied()
+                        .find(|&i| same_file(&metadata[i], &stamp))
+                });
+                if let Some(owner) = owner
+                    && plan.entries[owner].source != plan.entries[owner].target
                 {
+                    occupants[index] = Some(owner);
+                } else {
                     return Err(Error::new(&entry.target, "rename-conflict"));
                 }
             }
@@ -239,7 +297,11 @@ pub(crate) fn check(plan: Plan, baseline: Option<&CheckedPlan>) -> Result<Checke
             Err(e) => return Err(Error::io(&entry.target, e)),
         }
     }
-    Ok(CheckedPlan { plan, metadata })
+    Ok(CheckedPlan {
+        plan,
+        metadata,
+        occupants,
+    })
 }
 
 #[derive(Default)]
@@ -249,13 +311,14 @@ pub(crate) struct RenameResult {
     pub errors: Vec<Error>,
 }
 
-pub(crate) fn rename(checked: CheckedPlan) -> RenameResult {
-    rename_with(checked, rename_noclobber)
+pub(crate) fn rename(checked: CheckedPlan, progress: impl FnMut(usize)) -> RenameResult {
+    rename_with(checked, rename_noclobber, progress)
 }
 
 fn rename_with(
     checked: CheckedPlan,
     mut move_file: impl FnMut(&Path, &Path) -> io::Result<()>,
+    mut progress: impl FnMut(usize),
 ) -> RenameResult {
     let mut result = RenameResult::default();
     let checked = match check(checked.plan.clone(), Some(&checked)) {
@@ -265,80 +328,91 @@ fn rename_with(
             return result;
         }
     };
-    let changes: Vec<_> = checked
-        .plan
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.source != e.target)
-        .collect();
-    let Some((_, first)) = changes.first() else {
-        return result;
-    };
-    // Never let TempDir's recursive cleanup delete user files on an error/panic.
-    let staging = match tempfile::Builder::new()
-        .prefix(".nabi-rename-")
-        .tempdir_in(first.source.parent().unwrap())
-    {
-        Ok(dir) => dir.keep(),
-        Err(error) => {
-            result.errors.push(Error::io(&first.source, error));
-            return result;
+    let entries = &checked.plan.entries;
+    let mut ready = std::collections::VecDeque::new();
+    let mut waiting = vec![None; entries.len()];
+    let mut pending = vec![false; entries.len()];
+    for (i, entry) in entries.iter().enumerate() {
+        if entry.source == entry.target {
+            continue;
         }
+        pending[i] = true;
+        if let Some(owner) = checked.occupants[i] {
+            waiting[owner] = Some(i);
+        } else {
+            ready.push_back(i);
+        }
+    }
+    let mut current: Vec<_> = entries.iter().map(|e| e.source.clone()).collect();
+    let mut journal = Vec::new();
+    let mut staging = None;
+    let mut relocate = |i: usize, target: &Path| -> Result<(), Error> {
+        let path = &current[i];
+        let stamp = fs::symlink_metadata(path).map_err(|e| Error::io(path, e))?;
+        if !same_file(&checked.metadata[i], &stamp) {
+            return Err(Error::new(path, "rename-source-changed"));
+        }
+        move_file(path, target).map_err(|e| Error::io(target, e))?;
+        journal.push((i, std::mem::replace(&mut current[i], target.to_owned())));
+        Ok(())
     };
-    let parked: Vec<_> = changes
-        .iter()
-        .map(|(_, e)| staging.join(e.source.file_name().unwrap()))
-        .collect();
-    let mut current: Vec<_> = changes.iter().map(|(_, e)| e.source.clone()).collect();
     let operation = (|| -> Result<(), Error> {
-        for (i, (index, entry)) in changes.iter().enumerate() {
-            let stamp =
-                fs::symlink_metadata(&entry.source).map_err(|e| Error::io(&entry.source, e))?;
-            if !same_file(&checked.metadata[*index], &stamp) {
-                return Err(Error::new(&entry.source, "rename-source-changed"));
-            }
-            move_file(&entry.source, &parked[i]).map_err(|e| Error::io(&entry.source, e))?;
-            current[i].clone_from(&parked[i]);
-            let staged = fs::symlink_metadata(&parked[i]).map_err(|e| Error::io(&parked[i], e))?;
-            if !same_file(&checked.metadata[*index], &staged) {
-                return Err(Error::new(&entry.source, "rename-source-changed"));
+        // For A -> B, B -> C, publish B -> C first and then release A.
+        while let Some(i) = ready.pop_front() {
+            relocate(i, &entries[i].target)?;
+            pending[i] = false;
+            progress(i);
+            if let Some(next) = waiting[i] {
+                ready.push_back(next);
             }
         }
-        for (i, (_, entry)) in changes.iter().enumerate() {
-            move_file(&parked[i], &entry.target).map_err(|e| Error::io(&entry.target, e))?;
-            current[i].clone_from(&entry.target);
+        // Only cycles (including case-only renames) need temporary names.
+        let cycles: Vec<_> = (0..entries.len()).filter(|&i| pending[i]).collect();
+        if let Some(&first) = cycles.first() {
+            let parent = entries[first].source.parent().unwrap();
+            // Never let recursive TempDir cleanup remove recovery files.
+            let dir = tempfile::Builder::new()
+                .prefix(".nabi-rename-")
+                .tempdir_in(parent)
+                .map_err(|e| Error::io(parent, e))?
+                .keep();
+            let dir = staging.insert(dir);
+            for &i in &cycles {
+                relocate(i, &dir.join(i.to_string()))?;
+            }
+            for i in cycles {
+                relocate(i, &entries[i].target)?;
+                progress(i);
+            }
         }
         Ok(())
     })();
     if let Err(error) = operation {
         result.errors.push(error);
-        // Vacate published names first, otherwise exchanges cannot roll back.
-        for (i, (_, entry)) in changes.iter().enumerate() {
-            if current[i] == entry.target {
-                match move_file(&current[i], &parked[i]) {
-                    Ok(()) => current[i].clone_from(&parked[i]),
-                    Err(error) => result.errors.push(Error::io(&current[i], error)),
+        for (i, previous) in journal.into_iter().rev() {
+            let path = &current[i];
+            let restore = fs::symlink_metadata(path).and_then(|stamp| {
+                if same_file(&checked.metadata[i], &stamp) {
+                    move_file(path, &previous)
+                } else {
+                    Err(io::Error::other("File changed during rename"))
                 }
-            }
-        }
-        for (i, (_, entry)) in changes.iter().enumerate() {
-            if current[i] == parked[i] {
-                match move_file(&parked[i], &entry.source) {
-                    Ok(()) => current[i].clone_from(&entry.source),
-                    Err(error) => result.errors.push(Error::io(&parked[i], error)),
-                }
+            });
+            match restore {
+                Ok(()) => current[i] = previous,
+                Err(e) => result.errors.push(Error::io(path, e)),
             }
         }
     }
-    for ((_, entry), path) in changes.into_iter().zip(current) {
+    for (entry, path) in entries.iter().zip(current) {
         if path != entry.source {
             result.renamed.push((entry.source.clone(), path));
         }
     }
-    // remove_dir only removes an empty directory, preserving any recovery files.
-    if let Err(error) = fs::remove_dir(&staging) {
-        result.errors.push(Error::io(&staging, error));
+    if let Some(dir) = staging
+        && let Err(error) = fs::remove_dir(&dir)
+    {
+        result.errors.push(Error::io(&dir, error));
     }
     result
 }

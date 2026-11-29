@@ -14,6 +14,8 @@ const THUMBNAIL_RESERVATION: usize =
     library::THUMBNAIL_EDGE as usize * library::THUMBNAIL_EDGE as usize * 4;
 const NAME_FIELD: &str = "bookmark-name";
 
+#[path = "library_cover.rs"]
+mod folder_cover;
 #[path = "library_preview.rs"]
 mod opening_preview;
 
@@ -21,10 +23,66 @@ mod opening_preview;
 #[path = "library_cache_tests.rs"]
 mod memory_cache_tests;
 
+#[cfg(test)]
+#[path = "library_bookmark_tests.rs"]
+mod pinned_bookmark_tests;
+
 pub(super) struct Item {
     pub entry: Entry,
-    /// Cache key of the entry's image as it is now; None without an image.
+    can_remove: bool,
+    can_rename: bool,
+    /// Independent of the saved page that a tap reopens.
+    cover: Option<Cover>,
+    /// A ready strip texture for the active mobile document, under its own key.
+    strip_cover: Option<(PathBuf, String)>,
     key: Option<String>,
+}
+
+#[derive(Clone)]
+enum Cover {
+    Image(PathBuf),
+    Collection(String),
+}
+
+impl Cover {
+    fn for_entry(folder: &Path, saved: Option<&Path>) -> Option<Self> {
+        if crate::app::is_mobile() {
+            if let Some(id) = collection_id(folder) {
+                return Some(Self::Collection(id));
+            }
+            if let Some(first) = library::first_image(folder) {
+                #[cfg(any(target_os = "ios", target_os = "android", test))]
+                if crate::core::archive::is_archive(&first)
+                    && let Some(archive) = crate::core::documents::source_local_path(&first)
+                    && let Some(page) = crate::core::archive::first_page(&archive)
+                {
+                    return Some(Self::Image(first.join(page)));
+                }
+                return Some(Self::Image(first));
+            }
+        }
+        saved.map(|image| Self::Image(image.to_owned()))
+    }
+
+    fn key(&self, generation: u64) -> Option<String> {
+        match self {
+            Self::Image(image) => library::thumbnail_key(image),
+            Self::Collection(id) => Some(format!("collection/{generation}/{id}")),
+        }
+    }
+}
+
+fn collection_id(folder: &Path) -> Option<String> {
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    {
+        let (root, id) = crate::core::documents::source_identity(folder)?;
+        (root == folder && crate::core::photo_library::label(&id).is_some()).then_some(id)
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android", test)))]
+    {
+        let _ = folder;
+        None
+    }
 }
 
 impl Item {
@@ -34,13 +92,43 @@ impl Item {
     }
 
     fn new(entry: Entry) -> Self {
-        let key = entry.image.as_deref().and_then(library::thumbnail_key);
-        Self { entry, key }
+        let cover = Cover::for_entry(&entry.folder, entry.image.as_deref());
+        let key = cover.as_ref().and_then(|cover| cover.key(0));
+        Self {
+            can_remove: true,
+            can_rename: entry.kind == Kind::Bookmark,
+            entry,
+            cover,
+            strip_cover: None,
+            key,
+        }
     }
 
     /// The current image's thumbnail, or the last one written for the entry.
     fn shown(&self) -> Option<&str> {
-        self.key.as_deref().or(self.entry.thumbnail.as_deref())
+        self.key.as_deref().or(self.fallback())
+    }
+
+    fn fallback(&self) -> Option<&str> {
+        // System collections must use the currently granted set of photos.
+        match self.cover {
+            Some(Cover::Collection(_)) => None,
+            _ => self.entry.thumbnail.as_deref(),
+        }
+    }
+
+    fn job(&self) -> Option<Job> {
+        Some(Job {
+            shown: self.shown()?.to_owned(),
+            source: self.cover.clone().zip(self.key.clone()),
+            fallback: self
+                .fallback()
+                .filter(|key| Some(*key) != self.key.as_deref())
+                .map(str::to_owned),
+            owner: (self.entry.kind, self.entry.folder.clone()),
+            folder_cover: crate::app::is_mobile(),
+            strip_page: self.strip_cover.as_ref().map(|(page, _)| page.clone()),
+        })
     }
 }
 
@@ -55,19 +143,65 @@ pub(super) struct Library {
     pub clear_prompt: bool,
     pub dialog: Option<BookmarkDialog>,
     thumbnails: Thumbnails,
+    pub(super) waiting_for_thumbnail_budget: bool,
+    cover_generation: u64,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    cover_revision: u64,
     opening_preview: Option<opening_preview::OpeningPreview>,
     #[cfg(test)]
     preview_test_status: Option<crate::core::ios_access::PhotoStatus>,
 }
 
 impl Library {
+    fn only_starter_bookmarks(&self) -> bool {
+        // Initial Android and iOS collections have DB rows, and most of
+        // them are removable. A visited, renamed or page-specific entry is personal.
+        self.items.iter().all(|item| {
+            item.entry.kind == Kind::Bookmark
+                && item.entry.name.is_none()
+                && item.entry.image.is_none()
+                && (!item.can_remove || matches!(item.cover, Some(Cover::Collection(_))))
+        })
+    }
+    #[cfg(any(target_os = "ios", test))]
+    fn pin_bookmark(&mut self, folder: PathBuf) {
+        let first = self
+            .items
+            .iter()
+            .position(|item| item.entry.kind == Kind::Bookmark)
+            .unwrap_or(self.items.len());
+        let stored = self.items[first..]
+            .iter()
+            .position(|item| item.entry.kind == Kind::Bookmark && item.entry.folder == folder);
+        let mut item = if let Some(index) = stored {
+            self.items.remove(first + index)
+        } else {
+            // This shortcut has no database row to rename or remove.
+            let mut shortcut = Item::new(Entry {
+                kind: Kind::Bookmark,
+                folder,
+                image: None,
+                name: None,
+                thumbnail: None,
+                available: true,
+            });
+            shortcut.can_rename = false;
+            shortcut
+        };
+        item.can_remove = false;
+        self.items.insert(first, item);
+    }
+
     fn thumbnail(&self, item: &Item) -> Option<&egui::TextureHandle> {
         item.shown()
             .and_then(|key| self.thumbnails.textures.get(key))
             .or_else(|| {
-                item.entry
-                    .thumbnail
+                item.strip_cover
                     .as_ref()
+                    .and_then(|(_, key)| self.thumbnails.textures.get(key))
+            })
+            .or_else(|| {
+                item.fallback()
                     .and_then(|key| self.thumbnails.textures.get(key))
             })
             .map(|(texture, _)| texture)
@@ -156,7 +290,13 @@ impl Library {
         let current: HashSet<_> = self
             .items
             .iter()
-            .flat_map(|item| [item.key.as_deref(), item.entry.thumbnail.as_deref()])
+            .flat_map(|item| {
+                [
+                    item.key.as_deref(),
+                    item.fallback(),
+                    item.strip_cover.as_ref().map(|(_, key)| key.as_str()),
+                ]
+            })
             .flatten()
             .collect();
         self.thumbnails
@@ -168,6 +308,37 @@ impl Library {
         self.thumbnails
             .required_bytes
             .retain(|key, _| current.contains(key.as_str()));
+    }
+
+    pub(super) fn refresh_collection_covers(&mut self) {
+        self.cover_generation = self.cover_generation.wrapping_add(1);
+        for item in &mut self.items {
+            if let Some(cover @ Cover::Collection(_)) = &item.cover {
+                item.key = cover.key(self.cover_generation);
+                if let Some(dialog) = &mut self.dialog
+                    && dialog.rename
+                    && dialog.folder == item.entry.folder
+                {
+                    dialog.preview = None;
+                }
+            }
+        }
+        self.retain_current_thumbnails();
+    }
+
+    /// Older databases may have recorded a mobile folder's thumbnail on only
+    /// the row that first requested it. Its other row can reuse that cache file.
+    fn share_saved_covers(&mut self) {
+        let saved: HashMap<_, _> = self
+            .items
+            .iter()
+            .filter_map(|item| Some((item.entry.folder.clone(), item.fallback()?.to_owned())))
+            .collect();
+        for item in &mut self.items {
+            if item.entry.thumbnail.is_none() && !matches!(item.cover, Some(Cover::Collection(_))) {
+                item.entry.thumbnail = saved.get(&item.entry.folder).cloned();
+            }
+        }
     }
 
     fn prefer_bookmarks_if_recent_empty(&mut self) {
@@ -215,14 +386,17 @@ struct Job {
     /// The texture this job fills.
     shown: String,
     /// Image to make the thumbnail from, and its cache key.
-    source: Option<(PathBuf, String)>,
+    source: Option<(Cover, String)>,
     /// Thumbnail written earlier, shown when the image cannot be read.
     fallback: Option<String>,
     owner: (Kind, PathBuf),
+    folder_cover: bool,
+    strip_page: Option<PathBuf>,
 }
 
 struct Done {
     shown: String,
+    collection: bool,
     owner: (Kind, PathBuf),
     result: Result<Thumbnail, String>,
 }
@@ -254,23 +428,11 @@ impl Worker {
             .spawn(move || {
                 crate::platform::worker_priority::background();
                 for job in inbox {
-                    let limit = worker_limit.load(std::sync::atomic::Ordering::Relaxed);
-                    let result = if limit == 0 {
-                        job.source
-                            .as_ref()
-                            .ok_or_else(|| "No thumbnail".to_owned())
-                            .and_then(|(image, _)| {
-                                library::decode_thumbnail(image).map(|pixels| Thumbnail {
-                                    pixels,
-                                    written: None,
-                                    fallback: None,
-                                })
-                            })
-                    } else {
-                        make_thumbnail(&dir, &job, &worker_limit)
-                    };
+                    let collection = matches!(job.source, Some((Cover::Collection(_), _)));
+                    let result = make_thumbnail(&dir, &job, &worker_limit);
                     let done = Done {
                         shown: job.shown,
+                        collection,
                         owner: job.owner,
                         result,
                     };
@@ -295,8 +457,30 @@ fn make_thumbnail(
     job: &Job,
     limit: &std::sync::atomic::AtomicU64,
 ) -> Result<Thumbnail, String> {
+    use std::sync::atomic::Ordering;
+    let memory_only = |pixels| Thumbnail {
+        pixels,
+        written: None,
+        fallback: None,
+    };
+    if let Some((Cover::Collection(id), _)) = &job.source {
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let pixels = crate::platform::mobile::collection_cover(id, library::THUMBNAIL_EDGE);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        let pixels = {
+            let _ = id;
+            None
+        };
+        return pixels.map(memory_only).ok_or_else(|| "No thumbnail".into());
+    }
+    if limit.load(Ordering::Relaxed) == 0 {
+        return match &job.source {
+            Some((Cover::Image(image), _)) => library::decode_thumbnail(image).map(memory_only),
+            _ => Err("No thumbnail".into()),
+        };
+    }
     let mut error = String::from("No thumbnail");
-    if let Some((image, key)) = &job.source {
+    if let Some((Cover::Image(image), key)) = &job.source {
         // Another window may already have written it.
         match library::load_thumbnail(dir, key)
             .map(|pixels| {
@@ -318,6 +502,11 @@ fn make_thumbnail(
                 });
             }
             Err(e) => error = e,
+        }
+        if job.folder_cover
+            && let Some(cached) = folder_cover::cached_alternative(dir, job, image, limit)
+        {
+            return Ok(cached);
         }
     }
     match &job.fallback {
@@ -374,8 +563,10 @@ mod cache_disabled_tests {
                 .unwrap();
             let key = library::thumbnail_key(&source).unwrap();
             let job = || Job {
+                folder_cover: false,
+                strip_page: None,
                 shown: key.clone(),
-                source: Some((source.clone(), key.clone())),
+                source: Some((Cover::Image(source.clone()), key.clone())),
                 fallback: None,
                 owner: (Kind::Recent, root.path().to_owned()),
             };
@@ -478,9 +669,11 @@ mod cache_disabled_tests {
             worker
                 .jobs
                 .send(Job {
+                    folder_cover: false,
+                    strip_page: None,
                     shown: key.clone(),
                     owner: (Kind::Recent, source.clone()),
-                    source: Some((logical, key)),
+                    source: Some((Cover::Image(logical), key)),
                     fallback: None,
                 })
                 .unwrap();
@@ -519,18 +712,27 @@ impl Viewer {
             return;
         };
         match store.library() {
-            Ok(entries) => self.library.items = entries.into_iter().map(Item::new).collect(),
+            Ok(entries) => {
+                self.library.items = entries.into_iter().map(Item::new).collect();
+                #[cfg(target_os = "ios")]
+                if let Some(folder) = crate::platform::mobile::pinned_bookmark() {
+                    self.library.pin_bookmark(folder);
+                }
+                if crate::app::is_mobile() {
+                    self.library.share_saved_covers();
+                    self.reuse_strip_cover();
+                }
+            }
             Err(error) => self.last_error = error,
         }
-        self.library.retain_current_thumbnails();
+        self.library.refresh_collection_covers();
         self.library.prefer_bookmarks_if_recent_empty();
         self.prefill.dirty = true;
         // Unused thumbnails stay: the viewer's strip shares this store, and
         // the disk cache limit removes the least recently used ones.
     }
 
-    /// Saves the page shown in this window's folder for its recent entry, so the
-    /// folder reopens there and shows it as its thumbnail.
+    /// Save the page where the recent entry should reopen.
     pub(super) fn remember_page(&mut self) {
         // A folder whose first image was never painted has not been recorded.
         if !self.settings.remember_recent || self.library.remember.is_some() {
@@ -554,6 +756,7 @@ impl Viewer {
     }
 
     pub(super) fn library_window(&mut self, ctx: &egui::Context) {
+        self.library.waiting_for_thumbnail_budget = false;
         if self.library_opening_preview_window(ctx) {
             return;
         }
@@ -578,25 +781,32 @@ impl Viewer {
         let modal = overlay::show(ctx, "library", self.fullscreen, |ui| {
             let side_by_side = ui.available_width() >= 2. * MIN_COLUMN_WIDTH + forms::GAP;
             crate::ui::direction::horizontal(ui, |ui| {
-                for (id, icon) in [("open", "library-open"), ("folder", "library-folder")] {
-                    if command_supported(id)
-                        && chrome_icons::sized_button(
-                            ui,
-                            icon,
-                            command_label(id),
-                            false,
-                            &self.shortcut_text(id),
-                            forms::height(),
-                        )
-                        .clicked()
-                    {
-                        action = Some(id);
-                    }
-                }
+                ui.heading(tr("open"));
                 if compact {
                     ui.with_layout(crate::ui::direction::trailing(), |ui| {
                         close = forms::icon(ui, "library-close", "back-to-viewer").clicked();
                     });
+                }
+            });
+            crate::ui::direction::horizontal(ui, |ui| {
+                let width = ((ui.available_width() - forms::GAP) / 2.).max(1.);
+                let first_open = library.only_starter_bookmarks();
+                for (id, icon, label) in [
+                    ("open-image", "library-open", "open-image"),
+                    ("folder", "library-folder", "open-folder"),
+                ] {
+                    if picker_button(
+                        ui,
+                        width,
+                        icon,
+                        label,
+                        &self.shortcut_text(id),
+                        first_open && id == "open-image",
+                    )
+                    .clicked()
+                    {
+                        action = Some(id);
+                    }
                 }
             });
             if !side_by_side {
@@ -604,13 +814,35 @@ impl Viewer {
                     let width = (ui.available_width() - forms::GAP) / 2.;
                     for kind in Kind::ALL {
                         let response = ui.push_id(("library-tab", kind.code()), |ui| {
+                            ui.visuals_mut().selection.bg_fill = SURFACE;
+                            ui.visuals_mut().widgets.inactive.weak_bg_fill = SURFACE;
+                            let selected = tab == kind;
                             ui.add_sized(
                                 [width, forms::height()],
-                                egui::Button::new(tr(kind_label(kind)))
-                                    .selected(tab == kind)
-                                    .truncate(),
+                                egui::Button::new(
+                                    RichText::new(tr(kind_label(kind))).color(if selected {
+                                        INK
+                                    } else {
+                                        MUTED
+                                    }),
+                                )
+                                .selected(selected)
+                                .truncate(),
                             )
                         });
+                        let rect = response.inner.rect;
+                        if tab == kind {
+                            let center = rect.center().x;
+                            let half = (rect.width() * 0.2).min(22.);
+                            ui.painter().hline(
+                                center - half..=center + half,
+                                rect.bottom() - 4.,
+                                egui::Stroke::new(2., ACCENT),
+                            );
+                        }
+                        if response.inner.has_focus() {
+                            focus_ring(ui.painter(), rect);
+                        }
                         if response.inner.clicked() {
                             tab = kind;
                         }
@@ -740,14 +972,9 @@ impl Viewer {
             self.remove_library_entry(index);
             self.library.prefer_bookmarks_if_recent_empty();
         }
-        // A cancelled picker keeps the start screen available. Opening in the same
-        // window already closes it in open(); opening a new window closes it here.
+        // Keep this screen in place until a picker actually opens a source.
         if let Some(action) = action {
-            let had_images = !self.files.is_empty() || self.listing.is_some();
             self.run(action, ctx);
-            if had_images {
-                self.library.open = false;
-            }
         }
         self.release_held_input();
     }
@@ -757,21 +984,18 @@ impl Viewer {
         if !self.library.clear_prompt {
             return;
         }
-        egui::Window::new(tr("clear-recent-items-confirm"))
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.label(tr("remove-the-recent-list-on-this-device-confirm"));
-                ui.horizontal(|ui| {
-                    if ui.button(tr("cancel")).clicked() {
-                        self.library.clear_prompt = false;
-                    }
-                    if ui.button(tr("clear-list")).clicked() {
-                        self.clear_recent();
-                        self.library.clear_prompt = false;
-                    }
-                });
-            });
+        if let Some(accept) = confirmation::show(
+            ctx,
+            "clear-recent-confirmation",
+            "clear-recent-items-confirm",
+            Some("remove-the-recent-list-on-this-device-confirm"),
+            "clear-list",
+        ) {
+            self.library.clear_prompt = false;
+            if accept {
+                self.clear_recent();
+            }
+        }
     }
 
     fn clear_recent(&mut self) {
@@ -826,33 +1050,28 @@ impl Viewer {
             if !visible_keys.insert(shown.to_owned()) {
                 continue;
             }
+            if let Some((_, key)) = &item.strip_cover
+                && let Some((_, used)) = thumbnails.textures.get_mut(key)
+            {
+                *used = self.frame;
+                visible_keys.insert(key.clone());
+            }
             if let Some((_, used)) = thumbnails.textures.get_mut(shown) {
                 *used = self.frame;
                 continue;
             }
-            if let Some(fallback) = &item.entry.thumbnail
+            if let Some(fallback) = item.fallback()
                 && let Some((_, used)) = thumbnails.textures.get_mut(fallback)
             {
                 *used = self.frame;
-                visible_keys.insert(fallback.clone());
+                visible_keys.insert(fallback.to_owned());
             }
             if thumbnails.requested.contains(shown) || thumbnails.failed.contains(shown) {
                 continue;
             }
-            jobs.push(Job {
-                shown: shown.to_owned(),
-                source: item
-                    .key
-                    .clone()
-                    .zip(item.entry.image.clone())
-                    .map(|(key, image)| (image, key)),
-                fallback: item
-                    .entry
-                    .thumbnail
-                    .clone()
-                    .filter(|key| Some(key) != item.key.as_ref()),
-                owner: (item.entry.kind, item.entry.folder.clone()),
-            });
+            if let Some(job) = item.job() {
+                jobs.push(job);
+            }
         }
         if jobs.is_empty() {
             return;
@@ -889,6 +1108,7 @@ impl Viewer {
                 self.trim_cache_for_library(total);
             }
             if self.cache_bytes().saturating_add(total) > self.cache_budget() {
+                self.library.waiting_for_thumbnail_budget = true;
                 continue;
             }
             reserved = total;
@@ -901,7 +1121,7 @@ impl Viewer {
     /// Reads a page of the archive open in this window from its extracted
     /// file, which also works when the archive needs a password.
     fn use_extracted_page(&self, job: &mut Job) {
-        if let Some((image, _)) = &mut job.source
+        if let Some((Cover::Image(image), _)) = &mut job.source
             && let Some(file) = self.extracted_page(image)
         {
             *image = file;
@@ -940,6 +1160,17 @@ impl Viewer {
 
     /// Shows finished thumbnails and records the files that were written.
     pub(super) fn poll_library_thumbnails(&mut self, ctx: &egui::Context) {
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            #[cfg(target_os = "ios")]
+            let revision = crate::platform::mobile::access_revision();
+            #[cfg(target_os = "android")]
+            let revision = crate::platform::android_media::collection_revision();
+            if self.library.cover_revision != revision {
+                self.library.cover_revision = revision;
+                self.library.refresh_collection_covers();
+            }
+        }
         if self.cache_budget() == 0 {
             self.library.clear_thumbnails();
             return;
@@ -958,6 +1189,15 @@ impl Viewer {
             let available = self.cache_budget().saturating_sub(self.cache_bytes());
             let thumbnails = &mut self.library.thumbnails;
             thumbnails.requested.remove(&done.shown);
+            if done.collection
+                && !self
+                    .library
+                    .items
+                    .iter()
+                    .any(|item| item.shown() == Some(&done.shown))
+            {
+                continue;
+            }
             let Thumbnail {
                 pixels,
                 written,
@@ -998,23 +1238,33 @@ impl Viewer {
                 continue;
             };
             let (kind, folder) = done.owner;
-            let item = self
-                .library
-                .items
-                .iter_mut()
-                .find(|item| item.entry.kind == kind && item.entry.folder == folder);
-            if let Some(item) = &item
-                && item.entry.thumbnail.as_deref() == Some(key.as_str())
-            {
-                continue;
-            }
-            if let Some(item) = item {
-                item.entry.thumbnail = Some(key.clone());
-            }
-            if let Some(store) = &self.store
-                && let Err(error) = store.set_thumbnail(kind, &folder, &key)
-            {
-                self.last_error = error;
+            // A mobile folder has the same cover in both lists. A deduplicated
+            // request must leave a persistent reference on each existing row.
+            for &owner in if crate::app::is_mobile() {
+                &Kind::ALL[..]
+            } else {
+                std::slice::from_ref(&kind)
+            } {
+                let item = self
+                    .library
+                    .items
+                    .iter_mut()
+                    .find(|item| item.entry.kind == owner && item.entry.folder == folder);
+                if let Some(item) = item {
+                    if fallback.is_some() && displayed {
+                        // This disk alternative precedes the active strip cover.
+                        item.strip_cover = None;
+                    }
+                    if item.entry.thumbnail.as_deref() == Some(key.as_str()) {
+                        continue;
+                    }
+                    item.entry.thumbnail = Some(key.clone());
+                }
+                if let Some(store) = &self.store
+                    && let Err(error) = store.set_thumbnail(owner, &folder, &key)
+                {
+                    self.last_error = error;
+                }
             }
         }
         // Release the idle thread, but retain a bounded set of textures so the
@@ -1214,13 +1464,17 @@ impl Viewer {
         };
         ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::unique(NAME_FIELD)));
         if let Some(image) = image {
-            // Write the thumbnail now, from the image the user chose.
-            if let (Some((folder, _)), Some(key)) =
-                (library::container(&image), library::thumbnail_key(&image))
+            // Save a file cover while its imported source is still accessible.
+            // Built-in photo collections fetch their current cover when shown.
+            if let Some((folder, _)) = library::container(&image)
+                && let Some(cover @ Cover::Image(_)) = Cover::for_entry(&folder, Some(&image))
+                && let Some(key) = cover.key(0)
             {
                 let mut job = Job {
+                    folder_cover: crate::app::is_mobile(),
+                    strip_page: None,
                     shown: key.clone(),
-                    source: Some((image.clone(), key)),
+                    source: Some((cover, key)),
                     fallback: None,
                     owner: (Kind::Bookmark, folder),
                 };
@@ -1260,7 +1514,7 @@ fn entry_list(ui: &mut egui::Ui, library: &Library, kind: Kind) -> ListResponse 
                 }
                 empty = false;
                 let texture = library.thumbnail(item);
-                let row = entry_row(ui, &item.entry, texture);
+                let row = entry_row(ui, item, texture);
                 if row.visible {
                     response.visible.push(index);
                 }
@@ -1291,6 +1545,64 @@ fn entry_list(ui: &mut egui::Ui, library: &Library, kind: Kind) -> ListResponse 
     response
 }
 
+fn picker_button(
+    ui: &mut egui::Ui,
+    width: f32,
+    icon: &str,
+    label: &str,
+    keys: &str,
+    primary: bool,
+) -> egui::Response {
+    let height = (ui.text_style_height(&egui::TextStyle::Button) * 2. + 16.).max(52.);
+    let (_, rect) = ui.allocate_space(egui::vec2(width, height));
+    let response = ui.interact(
+        rect,
+        egui::Id::unique(("titlebar", icon)),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr(label)));
+    let visuals = ui.style().interact(&response);
+    let ink = if primary { ON_ACCENT } else { INK };
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+    painter.rect(
+        rect,
+        6.,
+        if primary && response.hovered() {
+            ACCENT.lerp_to_gamma(INK, 0.15)
+        } else if primary {
+            ACCENT
+        } else {
+            visuals.weak_bg_fill
+        },
+        visuals.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    if response.has_focus() {
+        focus_ring(&painter, rect);
+    }
+    let mut job = egui::text::LayoutJob::simple(
+        tr(label).to_owned(),
+        egui::TextStyle::Button.resolve(ui.style()),
+        ink,
+        (width - 44.).max(1.),
+    );
+    job.wrap.max_rows = 2;
+    let text = painter.layout_job(job);
+    let group_left = rect.center().x - (text.size().x + 28.) / 2.;
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(group_left + 10., rect.center().y),
+        Vec2::splat(20.),
+    );
+    let text_rect = Rect::from_min_size(
+        egui::pos2(group_left + 28., rect.center().y - text.size().y / 2.),
+        text.size(),
+    );
+    let mirror = |inner| crate::ui::direction::mirror(inner, rect);
+    chrome_icons::paint(&painter, mirror(icon_rect).center(), icon, ink, false);
+    painter.galley(mirror(text_rect).min, text, ink);
+    chrome_icons::tooltip(response, label, keys)
+}
+
 struct RowResponse {
     visible: bool,
     open: bool,
@@ -1298,25 +1610,26 @@ struct RowResponse {
     rename: bool,
 }
 
-fn entry_row(
-    ui: &mut egui::Ui,
-    entry: &Entry,
-    texture: Option<&egui::TextureHandle>,
-) -> RowResponse {
+fn entry_row(ui: &mut egui::Ui, item: &Item, texture: Option<&egui::TextureHandle>) -> RowResponse {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), ROW_HEIGHT));
+    let entry = &item.entry;
     let bookmark = entry.kind == Kind::Bookmark;
     let prefix = if bookmark { "bookmark" } else { "recent" };
     let remove_rect = Rect::from_center_size(
         egui::pos2(rect.right() - 22., rect.center().y),
         Vec2::splat(TOUCH_TARGET),
     );
-    let rename_rect = remove_rect.translate(egui::vec2(-TOUCH_TARGET, 0.));
-    let buttons_left = if bookmark {
-        rename_rect.left()
+    let rename_rect = if item.can_remove {
+        remove_rect.translate(egui::vec2(-TOUCH_TARGET, 0.))
     } else {
-        remove_rect.left()
+        remove_rect
     };
-    let open_rect = Rect::from_min_max(rect.min, egui::pos2(buttons_left - 4., rect.bottom()));
+    let mut open_rect = rect;
+    if item.can_rename {
+        open_rect.max.x = rename_rect.left() - 4.;
+    } else if item.can_remove {
+        open_rect.max.x = remove_rect.left() - 4.;
+    }
     let thumbnail_rect = Rect::from_min_size(
         open_rect.min + egui::vec2(6., (ROW_HEIGHT - THUMBNAIL_SIZE) / 2.),
         Vec2::splat(THUMBNAIL_SIZE),
@@ -1343,15 +1656,18 @@ fn entry_row(
     } else {
         "remove-from-recent"
     });
-    let remove = ui.interact(
-        remove_rect,
-        egui::Id::unique((format!("{prefix}-remove"), &entry.folder)),
-        egui::Sense::click(),
-    );
-    remove.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{remove_label}: {title}"))
+    let remove = item.can_remove.then(|| {
+        let remove = ui.interact(
+            remove_rect,
+            egui::Id::unique((format!("{prefix}-remove"), &entry.folder)),
+            egui::Sense::click(),
+        );
+        remove.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{remove_label}: {title}"))
+        });
+        remove
     });
-    let rename = bookmark.then(|| {
+    let rename = item.can_rename.then(|| {
         let rename = ui.interact(
             rename_rect,
             egui::Id::unique(("bookmark-rename", &entry.folder)),
@@ -1369,7 +1685,10 @@ fn entry_row(
     let visible = ui.is_rect_visible(rect);
     if visible {
         highlight(ui, open_rect, &open);
-        highlight(ui, remove_rect, &remove);
+        if let Some(remove) = &remove {
+            highlight(ui, remove_rect, remove);
+            chrome_icons::paint(ui.painter(), remove_rect.center(), "trash", MUTED, false);
+        }
         if let Some(rename) = &rename {
             highlight(ui, rename_rect, rename);
             chrome_icons::paint(ui.painter(), rename_rect.center(), "rename", MUTED, false);
@@ -1402,7 +1721,6 @@ fn entry_row(
             12.,
             if entry.available { MUTED } else { WARNING },
         );
-        chrome_icons::paint(ui.painter(), remove_rect.center(), "trash", MUTED, false);
         ui.painter().hline(
             rect.x_range(),
             rect.bottom(),
@@ -1412,7 +1730,7 @@ fn entry_row(
     RowResponse {
         visible,
         open: open.hover_text(path).clicked(),
-        remove: remove.hover_text(remove_label).clicked(),
+        remove: remove.is_some_and(|remove| remove.hover_text(remove_label).clicked()),
         rename: rename.is_some_and(|rename| rename.hover_text(tr("rename-bookmark")).clicked()),
     }
 }
@@ -1478,11 +1796,6 @@ fn highlight(ui: &egui::Ui, rect: Rect, response: &egui::Response) {
             .rect_filled(rect, 6., Color32::from_white_alpha(22));
     }
     if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.shrink(1.),
-            5.,
-            egui::Stroke::new(1_f32, ACCENT),
-            egui::StrokeKind::Inside,
-        );
+        focus_ring(ui.painter(), rect);
     }
 }

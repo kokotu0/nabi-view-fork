@@ -4,7 +4,7 @@ int32_t nabi_display_sleep_acquire(uint32_t *assertion) {
     return IOPMAssertionCreateWithName(
         kIOPMAssertionTypePreventUserIdleDisplaySleep,
         kIOPMAssertionLevelOn,
-        CFSTR("NABI VIEW: viewing images"),
+        CFSTR("NABI View: viewing images"),
         assertion);
 }
 

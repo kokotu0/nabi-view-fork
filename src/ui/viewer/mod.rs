@@ -9,6 +9,9 @@ mod canvas;
 mod checked_files;
 mod chrome;
 mod chrome_icons;
+mod chrome_layout;
+mod confirmation;
+mod convert_images;
 mod details;
 #[cfg(test)]
 mod fit_limit_tests;
@@ -46,15 +49,52 @@ use crate::core::settings::{self as limits, KeyboardShortcut, Settings};
 use crate::i18n::{Language, tr};
 use crate::storage::Store;
 use chrome_icons::HoverText;
+use chrome_layout::ThumbnailViewport;
 use eframe::egui::{self, Color32, FontId, Key, Rect, RichText, Vec2};
 use image_transform::ImageTransform;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-const BAR: Color32 = Color32::from_rgb(21, 23, 25);
-const INK: Color32 = Color32::from_rgb(236, 237, 231);
-const MUTED: Color32 = Color32::from_rgb(159, 165, 161);
-const ACCENT: Color32 = Color32::from_rgb(204, 232, 165);
+const BAR: Color32 = Color32::from_rgb(23, 25, 28);
+const SURFACE: Color32 = Color32::from_rgb(36, 40, 44);
+const CONTROL_FILL: Color32 = Color32::from_rgb(48, 53, 58);
+const HOVER: Color32 = Color32::from_rgb(60, 66, 72);
+const INK: Color32 = Color32::from_rgb(231, 234, 236);
+const MUTED: Color32 = Color32::from_rgb(166, 175, 180);
+const ACCENT: Color32 = Color32::from_rgb(120, 185, 222);
+const SELECTION_FILL: Color32 = Color32::from_rgb(46, 65, 77);
+const CHECKED: Color32 = Color32::from_rgb(131, 188, 152);
+const ON_ACCENT: Color32 = Color32::from_rgb(16, 32, 42);
+
+/// A dark keyline keeps the light focus ring legible on a filled button too.
+fn focus_ring(painter: &egui::Painter, rect: Rect) {
+    let ring = rect.shrink(1.);
+    painter.rect_stroke(
+        ring,
+        5.,
+        egui::Stroke::new(3., ON_ACCENT),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        ring,
+        5.,
+        egui::Stroke::new(1.5, INK),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn selection_mark(painter: &egui::Painter, rect: Rect) {
+    let x = if crate::i18n::is_rtl() {
+        rect.right() - 5.
+    } else {
+        rect.left() + 5.
+    };
+    painter.vline(
+        x,
+        rect.center().y - 7. ..=rect.center().y + 7.,
+        egui::Stroke::new(3., ACCENT),
+    );
+}
 /// Notices that need attention without being failures.
 const WARNING: Color32 = Color32::from_rgb(244, 198, 145);
 /// Below this window width the bars use smaller buttons and tighter spacing.
@@ -80,6 +120,7 @@ const TOP_BAR_HEIGHT: f32 = 47.;
 const STATUS_BAR_HEIGHT: f32 = 45.;
 const THUMBNAIL_BAR_HEIGHT: f32 = 78.;
 const THUMBNAIL_WIDTH: f32 = 65.;
+const THUMBNAIL_HEIGHT: f32 = 57.;
 const THUMBNAIL_MARGIN: f32 = 12.;
 const BOTTOM_CHROME_HEIGHT: f32 = STATUS_BAR_HEIGHT + THUMBNAIL_BAR_HEIGHT;
 
@@ -91,13 +132,12 @@ fn command_supported(id: &str) -> bool {
         && (id != "reveal" || crate::platform::reveal_file::supported())
 }
 
-/// Native phones open private copies, so "trash" only removes them from the list.
-const REMOVES_FROM_LIST: bool = crate::core::NATIVE_MOBILE;
+/// Android removes staged copies from the viewer. iOS uses the native original.
+const REMOVES_FROM_LIST: bool = cfg!(target_os = "android");
 
 fn command_label(id: &str) -> &'static str {
     match id {
         "trash" if REMOVES_FROM_LIST => "remove-from-list",
-        "undo-trash" if REMOVES_FROM_LIST => "restore-to-list",
         _ => COMMANDS
             .iter()
             .find(|command| command.0 == id)
@@ -284,12 +324,15 @@ enum CanvasDrag {
 }
 
 pub struct Viewer {
+    reserved_regions: Vec<Rect>,
+    mobile_viewport: Option<Rect>,
+    window_title: &'static str,
     cursor_idle: crate::ui::cursor_idle::CursorIdle,
     display_sleep: crate::platform::display_sleep::DisplaySleep,
     toast: Option<Toast>,
     media: Media,
     details: details::Details,
-    render_state: Option<eframe::egui_wgpu::RenderState>,
+    render_state: Option<crate::ui::hdr::Display>,
     inspector: metadata::Inspector,
     store: Option<Store>,
     settings: Settings,
@@ -306,7 +349,7 @@ pub struct Viewer {
     checked: HashSet<PathBuf>,
     check_navigation: Option<checked_files::CheckNavigation>,
     random_prompt: bool,
-    trash_history: Vec<Vec<crate::platform::trash::TrashEntry>>,
+    undo_history: Vec<checked_files::UndoEntry>,
     file_job: Option<checked_files::FileJob>,
     close_after_file_job: bool,
     closing_all: bool,
@@ -341,17 +384,24 @@ pub struct Viewer {
     landscape: bool,
     /// Native OS window mode, independent of the viewer's immersive controls.
     mobile_windowed: Option<bool>,
+    /// UIKit hosts the tool strip when the scene provides a vertical bar.
+    native_toolbar: bool,
+    #[cfg(target_os = "ios")]
+    native_toolbar_items: Vec<chrome::ToolbarCommand>,
     span_cache: std::cell::RefCell<Option<SpanCache>>,
     presentation: Presentation,
     transition_waiting: bool,
     pending_steps: Vec<(bool, NavigationStep)>,
     thumb_ticket: Option<(u64, PathBuf)>,
     thumb_urgency: media::Urgency,
+    thumbnail_viewport: ThumbnailViewport,
     thumbs: HashMap<PathBuf, egui::TextureHandle>,
     app_icon: egui::TextureHandle,
+    toolbar_icon: egui::TextureHandle,
     thumb_errors: HashSet<PathBuf>,
     failures: HashMap<PathBuf, String>,
     last_error: String,
+    toasted_error: String,
     frame: u64,
     /// Recent folders, bookmarks and their overlay, dialogs and thumbnails.
     library: library::Library,
@@ -359,6 +409,7 @@ pub struct Viewer {
     archives: archive::Archives,
     recent_moves: Vec<PathBuf>,
     move_dialog: Option<move_files::MoveDialog>,
+    convert_dialog: Option<convert_images::Dialog>,
     rename_dialog: Option<rename_files::RenameDialog>,
     zoom: f32,
     zoom_override: Option<f32>,
@@ -384,16 +435,19 @@ pub struct Viewer {
     show_full_notices: bool,
     hide_controls: bool,
     controls_visible: bool,
-    hover_until: f64,
+    /// No deadline while edge hover or an open control holds the bars visible.
+    controls_hide_at: Option<f64>,
     held_key: Option<(Key, &'static str, f64)>,
-    held_button: Option<(bool, f64)>,
     canvas_drag: Option<CanvasDrag>,
     touch_gesture: crate::ui::mobile::TouchGesture,
+    last_tap_exited_fullscreen: bool,
     mobile_swipe: Option<mobile_swipe::Swipe>,
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     mobile_selection: Option<crate::core::documents::ImportBatch>,
     #[cfg(test)]
     deferred_mobile_open_requests: Option<Vec<PathBuf>>,
+    #[cfg(test)]
+    pub(crate) launched_folders: Option<Vec<PathBuf>>,
     #[cfg(any(target_os = "ios", test))]
     ios_access: ios_access::AccessUi,
     window_size_state: window_frame::WindowSizeState,
@@ -423,11 +477,14 @@ impl Viewer {
                         | "random"
                         | "slideshow"
                         | "check"
+                        | "select-all"
+                        | "clear-selection"
                         | "check-prev"
                         | "check-next"
                         | "move"
                         | "trash"
                         | "undo-trash"
+                        | "convert-images"
                         | "normalize-names"
                         | "bookmark"
                 ))
@@ -457,36 +514,55 @@ impl Viewer {
         let mut style = (*ctx.global_style()).clone();
         style.visuals = egui::Visuals::dark();
         style.visuals.panel_fill = BAR;
-        style.visuals.window_fill = Color32::from_rgb(28, 30, 31);
-        style.visuals.selection.bg_fill = Color32::from_rgb(64, 82, 55);
+        style.visuals.window_fill = SURFACE;
+        style.visuals.widgets.noninteractive.fg_stroke.color = INK;
+        style.visuals.widgets.inactive.fg_stroke.color = INK;
+        style.visuals.widgets.inactive.weak_bg_fill = CONTROL_FILL;
+        style.visuals.widgets.hovered.weak_bg_fill = HOVER;
+        style.visuals.selection.bg_fill = SELECTION_FILL;
+        style.visuals.selection.stroke.color = ACCENT;
         style.visuals.widgets.active.fg_stroke.color = ACCENT;
         style.spacing.item_spacing = egui::vec2(8.0, 7.0);
         style.spacing.button_padding = egui::vec2(9.0, 5.0);
+        style.spacing.scroll.floating_width = 4.0;
+        style.spacing.scroll.dormant_handle_opacity = style.spacing.scroll.active_handle_opacity;
+        style.spacing.scroll.dormant_background_opacity =
+            style.spacing.scroll.active_background_opacity;
         if crate::app::is_mobile() {
             style.spacing.interact_size = Vec2::splat(TOUCH_TARGET);
         }
         ctx.set_global_style(style);
-        let icon = eframe::icon_data::from_png_bytes(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/icons/png/nabi-icon-256.png"
-        )))
-        .expect("bundled application icon");
-        let app_icon = ctx.load_texture(
-            "nabi-app-icon",
-            egui::ColorImage::from_rgba_unmultiplied(
-                [icon.width as usize, icon.height as usize],
-                &icon.rgba,
-            ),
-            egui::TextureOptions::LINEAR,
+        let load_icon = |name, bytes: &[u8]| {
+            let icon = eframe::icon_data::from_png_bytes(bytes).expect("bundled Nabi icon");
+            ctx.load_texture(
+                name,
+                egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                ),
+                egui::TextureOptions::LINEAR,
+            )
+        };
+        let app_icon = load_icon("nabi-app-icon", crate::app::APP_ICON_PNG);
+        let toolbar_icon = load_icon(
+            "nabi-toolbar-icon",
+            include_bytes!("../../../assets/icons/nabi-toolbar.png"),
         );
         let mut app = Self {
+            reserved_regions: Vec::new(),
+            mobile_viewport: None,
+            window_title: "",
             cursor_idle: Default::default(),
             display_sleep: Default::default(),
             app_icon,
+            toolbar_icon,
             toast: None,
             media: Media::new(ctx.clone()),
             details: details::Details::new(ctx.clone()),
-            render_state: cc.wgpu_render_state.clone(),
+            render_state: cc
+                .wgpu_render_state
+                .clone()
+                .map(|state| crate::ui::hdr::Display::new(state, ctx)),
             inspector: metadata::Inspector::default(),
             store: None,
             settings: Settings::default(),
@@ -500,7 +576,7 @@ impl Viewer {
             checked: HashSet::new(),
             check_navigation: None,
             random_prompt: false,
-            trash_history: Vec::new(),
+            undo_history: Vec::new(),
             file_job: None,
             close_after_file_job: false,
             closing_all: false,
@@ -535,22 +611,28 @@ impl Viewer {
             layout_monitor: Vec2::ZERO,
             landscape: true,
             mobile_windowed: (!crate::core::NATIVE_MOBILE).then_some(false),
+            native_toolbar: false,
+            #[cfg(target_os = "ios")]
+            native_toolbar_items: Vec::new(),
             span_cache: Default::default(),
             presentation: Presentation::default(),
             transition_waiting: false,
             pending_steps: Vec::new(),
             thumb_ticket: None,
             thumb_urgency: media::Urgency::default(),
+            thumbnail_viewport: ThumbnailViewport::default(),
             thumbs: HashMap::new(),
             thumb_errors: HashSet::new(),
             failures: HashMap::new(),
             last_error: String::new(),
+            toasted_error: String::new(),
             frame: 0,
             library: Default::default(),
             archives: archive::Archives::new(ctx.clone()),
             recent_moves: Vec::new(),
             move_dialog: None,
             rename_dialog: None,
+            convert_dialog: None,
             zoom: 1.0,
             zoom_override: None,
             zoom_input: None,
@@ -575,16 +657,18 @@ impl Viewer {
             show_full_notices: false,
             hide_controls: !crate::app::is_mobile(),
             controls_visible: false,
-            hover_until: 0.,
+            controls_hide_at: Some(0.),
             held_key: None,
-            held_button: None,
             canvas_drag: None,
             touch_gesture: Default::default(),
+            last_tap_exited_fullscreen: false,
             mobile_swipe: None,
             #[cfg(any(target_os = "ios", target_os = "android", test))]
             mobile_selection: None,
             #[cfg(test)]
             deferred_mobile_open_requests: None,
+            #[cfg(test)]
+            launched_folders: None,
             #[cfg(any(target_os = "ios", test))]
             ios_access: Default::default(),
             window_size_state: window_frame::WindowSizeState::default(),
@@ -684,6 +768,7 @@ impl Viewer {
         self.library_window(ctx);
         self.move_window(ctx);
         self.rename_window(ctx);
+        self.convert_window(ctx);
         self.bookmark_window(ctx);
         self.archive_window(ctx);
         self.clear_recent_window(ctx);
@@ -691,10 +776,13 @@ impl Viewer {
         self.ios_access_window(ctx);
     }
 
-    /// Stops key and button auto-repeat, e.g. when a dialog takes the input.
+    fn unobstructed_rect(&self, rect: Rect) -> Rect {
+        crate::ui::mobile::unobstructed_rect(rect, &self.reserved_regions)
+    }
+
+    /// Stops key auto-repeat, e.g. when a dialog takes the input.
     fn release_held_input(&mut self) {
         self.held_key = None;
-        self.held_button = None;
     }
 
     /// Leaves shortcut editing, search and filtering in the settings screen.
@@ -742,6 +830,10 @@ impl Viewer {
             self.library.dialog = None;
         } else if self.archives.password_prompt_open() {
             self.leave_archive();
+        } else if let Some(dialog) = &mut self.convert_dialog {
+            if !dialog.dismiss_prompt() && !dialog.busy() {
+                self.convert_dialog = None;
+            }
         } else if self.rename_dialog.is_some() {
             if self.file_job.is_none() {
                 self.rename_dialog = None;
@@ -836,7 +928,43 @@ impl eframe::App for Viewer {
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         self.prepare_pointer_input(ctx, input);
         #[cfg(any(target_os = "ios", target_os = "android"))]
-        prepare_mobile_safe_area(ctx, input, crate::platform::mobile::safe_area());
+        {
+            let window = input.screen_rect;
+            let scale = mobile_input_scale(ctx, input);
+            prepare_mobile_safe_area(ctx, input, crate::platform::mobile::safe_area());
+            #[cfg(target_os = "ios")]
+            {
+                self.native_toolbar = crate::platform::mobile::vertical_toolbar_available();
+            }
+            if let (Some(window), Some(safe)) = (window, input.screen_rect) {
+                let mut reserved = crate::platform::mobile::reserved_regions();
+                for rect in &mut reserved {
+                    *rect = Rect::from_min_max(
+                        window.min + rect.min.to_vec2() / scale,
+                        window.min + rect.max.to_vec2() / scale,
+                    );
+                }
+                if self.mobile_viewport.is_some()
+                    && (self.mobile_viewport != Some(safe) || self.reserved_regions != reserved)
+                {
+                    // An old touch origin belongs to the previous pane.
+                    self.touch_gesture.cancel();
+                    self.mobile_swipe = None;
+                }
+                self.mobile_viewport = Some(safe);
+                self.reserved_regions = reserved;
+                // Center dialogs in a usable pane; viewer rails keep their own
+                // areas when the photo is visible across the unfolded window.
+                if self.settings_open
+                    || self.library.modal()
+                    || self.menu_visible()
+                    || self.dialog_open()
+                    || self.random_prompt
+                {
+                    input.screen_rect = Some(self.unobstructed_rect(safe));
+                }
+            }
+        }
         self.sync_native_shortcut_capture();
         #[cfg(all(target_os = "macos", not(test)))]
         if let Some(viewport) = input.viewports.get_mut(&input.viewport_id) {
@@ -897,11 +1025,8 @@ impl eframe::App for Viewer {
         // Native results and dropped files can queue a visible image below,
         // before canvas() paints anything (or while the viewer is still empty).
         self.update_fit_limit(root.available_rect_before_wrap(), ctx.pixels_per_point());
-        if let Some(state) = &self.render_state {
-            crate::ui::hdr::configure_display(state);
-            if state.target_format == eframe::wgpu::TextureFormat::Rgba16Float {
-                ctx.request_repaint_after(std::time::Duration::from_millis(500));
-            }
+        if let Some(display) = &mut self.render_state {
+            display.configure();
         }
         self.sync_sort_settings();
         if !crate::app::is_mobile() {
@@ -919,6 +1044,11 @@ impl eframe::App for Viewer {
             ctx.global_style_mut(|style| style.animation_time = animation_time);
         }
         crate::i18n::set_language(self.settings.language.clone());
+        let title = crate::i18n::tr("app-name");
+        if self.window_title != title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.to_owned()));
+            self.window_title = title;
+        }
         crate::platform::fonts::sync_language(ctx);
         #[cfg(all(target_os = "macos", not(test)))]
         crate::platform::mac_open::localize_menu();
@@ -1071,7 +1201,9 @@ impl eframe::App for Viewer {
         // split-screen resizing. Desktops follow the monitor so that resizing
         // the window does not toggle the spread.
         let display = if crate::app::is_mobile() || self.layout_monitor == Vec2::ZERO {
-            ctx.viewport_rect().size()
+            self.mobile_viewport
+                .unwrap_or_else(|| ctx.viewport_rect())
+                .size()
         } else {
             self.layout_monitor
         };
@@ -1082,6 +1214,8 @@ impl eframe::App for Viewer {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if self.mobile_import_loading() {
             self.release_held_input();
+            #[cfg(target_os = "ios")]
+            self.sync_native_toolbar(ctx, false);
             self.draw_mobile_import_loading(root);
             return;
         }
@@ -1096,23 +1230,43 @@ impl eframe::App for Viewer {
         if self.settings_open {
             // Only toasts about a setting belong on the settings screen.
             self.toast.take_if(|toast| !toast.keep_on_slideshow);
-            self.held_button = None;
         }
         self.canvas(root);
         if chrome {
             self.top(ctx);
-            self.bottom(ctx);
+            if !self.native_toolbar {
+                self.bottom(ctx);
+            }
             self.thumbnail_bar(ctx);
             self.notice_overlay(ctx);
         }
         self.windows(ctx);
+        #[cfg(target_os = "ios")]
+        self.sync_native_toolbar(
+            ctx,
+            chrome
+                && !self.fullscreen
+                && !self.settings_open
+                && !self.overlay_open()
+                && !ctx.any_popup_open(),
+        );
         self.sync_native_shortcut_capture();
+        if self.toasted_error != self.last_error {
+            self.toasted_error.clone_from(&self.last_error);
+            if !self.last_error.is_empty() {
+                self.show_setting_toast(
+                    ctx,
+                    self.last_error
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned(),
+                );
+            }
+        }
         self.toast_overlay(ctx);
         if !crate::app::is_mobile() {
             window_frame::resize(ctx);
-        }
-        if !ctx.input(|i| i.pointer.primary_down()) {
-            self.held_button = None;
         }
         self.queue_images();
         if !chrome {
@@ -1121,6 +1275,10 @@ impl eframe::App for Viewer {
         }
         self.queue_prefetch();
         self.run_prefill(ctx);
+        self.memory_monitor.set_interest(
+            !self.files.is_empty() || self.library.waiting_for_thumbnail_budget,
+            &self.memory_policy,
+        );
         if self.library.remember.is_some() && !self.pictures.is_empty() {
             ctx.request_repaint();
         }
@@ -1148,6 +1306,19 @@ impl Viewer {
 }
 
 #[cfg(any(target_os = "ios", target_os = "android", test))]
+fn mobile_input_scale(ctx: &egui::Context, input: &egui::RawInput) -> f32 {
+    input
+        .viewports
+        .get(&input.viewport_id)
+        .and_then(|v| v.native_pixels_per_point)
+        .map_or_else(
+            || ctx.pixels_per_point(),
+            |native| native * ctx.zoom_factor(),
+        )
+        .max(0.1)
+}
+
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 fn prepare_mobile_safe_area(
     ctx: &egui::Context,
     input: &mut egui::RawInput,
@@ -1158,11 +1329,7 @@ fn prepare_mobile_safe_area(
     // retains the preceding frame), or Area/Window constraints subtract twice.
     input.safe_area_insets = Some(Default::default());
     if let Some(screen) = input.screen_rect {
-        let ppp = input
-            .viewports
-            .get(&input.viewport_id)
-            .and_then(|v| v.native_pixels_per_point)
-            .unwrap_or(ctx.pixels_per_point());
+        let ppp = mobile_input_scale(ctx, input);
         input.screen_rect = Some(crate::ui::mobile::safe_rect(screen, physical_insets, ppp));
     }
 }
@@ -1401,13 +1568,22 @@ fn effective_keys(s: &Settings, id: &str) -> Vec<String> {
     if !command_supported(id) {
         return Vec::new();
     }
-    s.keyboard_shortcuts
-        .as_deref()
-        .unwrap_or_default()
+    let rows = s.keyboard_shortcuts.as_deref().unwrap_or_default();
+    let mut keys: Vec<_> = rows
         .iter()
         .filter(|row| row.action == id)
         .map(|row| canonical_chord(&row.key))
-        .collect()
+        .collect();
+    // Accept a physical Ctrl+Z on Mac keyboards too. Respect custom bindings
+    // and keep the saved shortcut table portable to systems where they coincide.
+    if cfg!(target_os = "macos")
+        && id == "undo-trash"
+        && keys.iter().any(|key| key == "Primary+Z")
+        && !rows.iter().any(|row| row.key == "Ctrl+Z")
+    {
+        keys.push("Ctrl+Z".into());
+    }
+    keys
 }
 
 #[cfg(test)]

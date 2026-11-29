@@ -107,8 +107,8 @@ python3 build/notices.py
 if [ "$xcode" = yes ]; then
     app="$TARGET_BUILD_DIR/$WRAPPER_NAME"
 else
-    if [ "$debug" = yes ]; then app="$target_dir/mobile/$target/debug/NABI VIEW.app"
-    else app="$target_dir/mobile/$target/NABI VIEW.app"
+    if [ "$debug" = yes ]; then app="$target_dir/mobile/$target/debug/NABI View.app"
+    else app="$target_dir/mobile/$target/NABI View.app"
     fi
 fi
 mkdir -p "$app"

@@ -8,7 +8,7 @@ fn sample() -> TestWindow {
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window
 }
 
@@ -34,7 +34,7 @@ fn move_dialog_moves_checked_images_with_arrow_selection_and_enter() {
     let source = window._images.as_ref().unwrap().path().to_owned();
     shift_navigation(&mut window, Key::ArrowRight);
     window.draw(Some(Key::ArrowRight));
-    window.wait_for("3 / 5");
+    window.wait_for("(3/5)");
     window.draw(Some(Key::M));
     window.wait_for(&crate::i18n::format("move-image-count", &[("count", "2")]));
     window.draw(Some(Key::ArrowDown));
@@ -56,7 +56,7 @@ fn move_dialog_moves_checked_images_with_arrow_selection_and_enter() {
     window.draw(Some(Key::Enter));
     window.wait_for("Images moved.");
     window.reveal_controls();
-    window.wait_for("1 / 3");
+    window.wait_for("(1/3)");
     for name in ["01 Alpine Light.png", "02 Pelagic.png"] {
         assert!(!source.join(name).exists());
         assert!(destination.path().join(name).exists());
@@ -122,7 +122,7 @@ fn move_history_rows_delete_independently_and_clear_from_cache_settings() {
     );
     window.draw(Some(Key::Escape));
     window.reveal_controls();
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     window.wait_for("Settings");
     window.click(window.label_position("Cache"));
     window.wait_for("Maximum number of recent move destinations");
@@ -176,7 +176,7 @@ fn move_dialog_controls_align_and_fit_at_each_window_width() {
             ..Default::default()
         });
         window.reveal_controls();
-        window.wait_for("1 / 5");
+        window.wait_for("(1/5)");
         let destination = tempfile::tempdir().unwrap();
         store(&window).record_move(destination.path(), 10).unwrap();
         window.draw(Some(Key::M));

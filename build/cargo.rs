@@ -69,7 +69,7 @@ fn main() {
 fn windows_icon() {
     use std::{env, path::PathBuf, process::Command};
     let target = env::var("TARGET").unwrap();
-    let icon = "assets/icons/nabi-icon.ico";
+    let icon = "platforms/windows/nabi-icon.ico";
     println!("cargo:rerun-if-changed={icon}");
     println!("cargo:rerun-if-env-changed=RC");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

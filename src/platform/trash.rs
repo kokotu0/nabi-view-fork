@@ -7,6 +7,7 @@ pub struct TrashEntry {
     token: platform::Token,
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 #[derive(Default, Debug)]
 pub struct TrashBatchResult {
     pub trashed: Vec<TrashEntry>,
@@ -20,6 +21,7 @@ pub struct RestoreBatchResult {
     pub failed: Vec<(PathBuf, String)>,
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 pub fn move_to_trash(paths: Vec<PathBuf>) -> TrashBatchResult {
     let mut result = TrashBatchResult::default();
     let mut seen = std::collections::HashSet::new();
@@ -749,7 +751,9 @@ mod platform {
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 mod platform {
-    pub use super::parking::{Token, restore, trash};
+    #[cfg(any(target_os = "android", test))]
+    pub use super::parking::trash;
+    pub use super::parking::{Token, restore};
 }
 
 /// Phones view private copies of picked documents. Removing an image parks
@@ -761,6 +765,7 @@ mod parking {
     #[derive(Clone, Debug)]
     pub struct Token(PathBuf);
 
+    #[cfg(any(target_os = "android", test))]
     pub fn trash(path: &Path) -> Result<Token, String> {
         let invalid = || "Invalid image path.".to_owned();
         let name = path.file_name().ok_or_else(invalid)?;

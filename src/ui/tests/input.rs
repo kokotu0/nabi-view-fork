@@ -377,7 +377,7 @@ fn leaving_and_reentering_in_one_frame_does_not_keep_the_old_click_target() {
     window.draw(Some(Key::H));
     window.draw(None);
     let old = window.titlebar_icon("menu").rect.center();
-    let new = window.titlebar_icon("settings").rect.center();
+    let new = window.titlebar_icon("open").rect.center();
     let button = |pos, pressed| Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -407,7 +407,7 @@ fn leaving_and_reentering_in_one_frame_does_not_keep_the_old_click_target() {
     assert!(
         window
             .ctx
-            .read_response(egui::Id::unique(("titlebar", "settings-close")))
+            .read_response(egui::Id::unique(("titlebar", "library-open")))
             .is_some()
     );
     assert!(
@@ -429,7 +429,7 @@ fn refocusing_waits_for_actual_pointer_movement_on_all_window_drag_surfaces() {
             "canvas" => egui::pos2(540., 380.),
             "chrome" => egui::pos2(500., 24.),
             "settings" => {
-                window.click(window.titlebar_icon("settings").rect.center());
+                window.open_settings();
                 egui::pos2(500., 28.)
             }
             _ => {
@@ -437,7 +437,7 @@ fn refocusing_waits_for_actual_pointer_movement_on_all_window_drag_surfaces() {
                 if surface == "recent" {
                     let button = window
                         .ctx
-                        .read_response(egui::Id::unique(("menu-command", "recent")))
+                        .read_response(egui::Id::unique(("menu-command", "open")))
                         .unwrap();
                     window.click(button.rect.center());
                 }
@@ -512,7 +512,7 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
     // Inspect final icon colors after the Area's appearance animation settles.
     window.time += 0.25;
     window.draw(None);
-    let names = ["pin", "menu", "settings", "close"];
+    let names = ["pin", "open", "menu", "close"];
     let rects: Vec<_> = names
         .iter()
         .map(|name| window.titlebar_icon(name).rect)
@@ -546,35 +546,33 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
     let random = window.titlebar_icon("random").rect;
     assert!(spread.top() >= window.screen_size.y - 45.);
     assert!(spread.right() < random.left(), "Spread must precede random");
-    for (left, right) in [
-        (spread.left() - 24., spread.left()),
-        (spread.right(), random.left()),
-    ] {
-        assert!(
-            window.paint.iter().any(|shape| matches!(&shape.shape,
+    let has_separator = |left, right| {
+        window.paint.iter().any(|shape| {
+            matches!(&shape.shape,
                 Shape::LineSegment { points, .. }
                     if (points[0].x - points[1].x).abs() < 0.1
                         && points[0].x > left && points[0].x < right
                         && (points[0].y - points[1].y).abs() > 10.
                         && points[0].y >= window.screen_size.y - 45.
-            )),
-            "Missing separator beside the spread control"
-        );
-    }
+            )
+        })
+    };
+    assert!(!has_separator(0., spread.left()));
+    assert!(has_separator(spread.right(), random.left()));
+    assert!(window.label_position("(1/5)").x < filename.left());
     assert!(
-        window.icon_has_stroke("spread", Color32::from_rgb(159, 165, 161)),
+        window.icon_has_stroke("spread", Color32::from_rgb(166, 175, 180)),
         "Inactive spread icon is not muted"
     );
     window.click(window.titlebar_icon("spread").rect.center());
-    // The wider spread page counter moves the icon; let the cached hit-test rect catch up.
     window.draw(None);
     assert!(
-        window.icon_has_stroke("spread", Color32::from_rgb(204, 232, 165)),
+        window.icon_has_stroke("spread", Color32::from_rgb(120, 185, 222)),
         "Active spread icon is not highlighted"
     );
     window.click(window.titlebar_icon("pin").rect.center());
     assert!(
-        window.icon_has_stroke("pin", Color32::from_rgb(204, 232, 165)),
+        window.icon_has_stroke("pin", Color32::from_rgb(231, 234, 236)),
         "Pinned controls icon is not highlighted"
     );
     window.pointer(800., 400.);
@@ -588,7 +586,7 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
     assert_eq!(window.photo_rects().0.bottom(), window.screen_size.y - 123.);
     window.click(window.titlebar_icon("pin").rect.center());
     assert!(
-        window.icon_has_stroke("pin", Color32::from_rgb(159, 165, 161)),
+        window.icon_has_stroke("pin", Color32::from_rgb(166, 175, 180)),
         "Unpinned controls icon stayed highlighted"
     );
     window.pointer(800., 400.);
@@ -605,10 +603,10 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
     assert_eq!(reveal.center().y, metadata.center().y);
     window.click(metadata.center());
     window.draw(None);
-    assert!(window.icon_has_stroke("metadata", Color32::from_rgb(204, 232, 165)));
+    assert!(window.icon_has_stroke("metadata", Color32::from_rgb(120, 185, 222)));
     window.draw(Some(Key::Tab));
     window.reveal_controls();
-    assert!(window.icon_has_stroke("metadata", Color32::from_rgb(159, 165, 161)));
+    assert!(window.icon_has_stroke("metadata", Color32::from_rgb(166, 175, 180)));
 }
 
 #[test]
@@ -618,9 +616,9 @@ fn escape_closes_only_the_active_dialog_or_the_unblocked_viewer() {
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::H));
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     for key in [
         Key::T,
         Key::Y,
@@ -678,7 +676,7 @@ fn escape_closes_only_the_active_dialog_or_the_unblocked_viewer() {
     assert_eq!(checked_sample_pages(&window), [1]);
 
     window.click(window.titlebar_icon("menu").rect.center());
-    assert!(window.draw(None).0.contains("Open image"));
+    assert!(window.menu_tile("open").is_some());
     window.draw(Some(Key::Escape));
     assert!(
         !window
@@ -686,7 +684,8 @@ fn escape_closes_only_the_active_dialog_or_the_unblocked_viewer() {
             .iter()
             .any(|c| matches!(c, egui::ViewportCommand::Close))
     );
-    assert!(!window.draw(None).0.contains("Open image"));
+    window.draw(None);
+    assert!(window.menu_tile("open").is_none());
 
     // Metadata and fullscreen are viewer states, not blocking dialogs. Esc
     // must close the viewer even when both are active.
@@ -897,7 +896,7 @@ fn modified_wheel_zooms_and_visits_actual_size_in_both_directions() {
             .ctx
             .set_pixels_per_point(if modifiers.mac_cmd { 2. } else { 1. });
         window.reveal_controls();
-        window.wait_for("1 / 5");
+        window.wait_for("(1/5)");
         window.draw(Some(Key::H));
         let wheel = |y| Event::MouseWheel {
             phase: egui::TouchPhase::Move,
@@ -920,7 +919,7 @@ fn modified_wheel_zooms_and_visits_actual_size_in_both_directions() {
             window.draw(None);
             assert_photo_scale(&window, 1.);
             for _ in 0..12 {
-                assert!(window.draw(None).0.contains("1 / 5"));
+                assert!(window.draw(None).0.contains("(1/5)"));
                 assert_photo_scale(&window, 1.);
             }
             window.draw_events(vec![wheel(direction)], modifiers);
@@ -959,9 +958,9 @@ fn portrait_monitor_hides_the_spread_control_with_its_separator() {
     };
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     assert!(window.titlebar_icon("spread").rect.is_positive());
-    assert_eq!(separators_before_random(&window), 2);
+    assert_eq!(separators_before_random(&window), 1);
 
     window.monitor_size = Some(egui::vec2(1080., 1920.));
     for _ in 0..3 {
@@ -974,7 +973,7 @@ fn portrait_monitor_hides_the_spread_control_with_its_separator() {
             .is_none(),
         "Spread control shown on a portrait monitor"
     );
-    assert_eq!(separators_before_random(&window), 1);
+    assert_eq!(separators_before_random(&window), 0);
     // Layout shortcuts do nothing while only one page can be shown.
     window.draw(Some(Key::OpenBracket));
     assert!(!saved_viewer_settings(&window).spread);

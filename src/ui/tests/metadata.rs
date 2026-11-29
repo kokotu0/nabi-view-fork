@@ -205,7 +205,7 @@ fn tab_preserves_existing_widget_focus_through_repeats_and_shift() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("01 Alpine Light.png");
-    let center = window.titlebar_icon("settings").rect.center();
+    let center = window.titlebar_icon("open").rect.center();
     window.draw_events(vec![Event::PointerMoved(center)], egui::Modifiers::NONE);
     let hovered = window.ctx.interaction_snapshot(|s| s.hovered.clone());
     let button = hovered
@@ -216,7 +216,7 @@ fn tab_preserves_existing_widget_focus_through_repeats_and_shift() {
                 .read_response(id)
                 .is_some_and(|r| r.sense.is_focusable() && r.rect.contains(center))
         })
-        .expect("hover target should be the real Settings button");
+        .expect("hover target should be the real Open button");
     window.ctx.memory_mut(|m| m.request_focus(button));
     window.draw(None);
     assert_eq!(window.ctx.memory(|m| m.focused()), Some(button));

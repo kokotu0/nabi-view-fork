@@ -1,4 +1,4 @@
-# NABI VIEW
+# NABI View
 
 [https://lab.saro.me/app/nabi-view](https://lab.saro.me/app/nabi-view)
 
@@ -6,6 +6,10 @@ A fast, lightweight image viewer built with Rust.
 
 - **Desktop:** Windows, macOS and Linux.
 - **Mobile:** iOS and Android (in development).
+
+For every release, use the display name in the matching language catalog (the
+`app-name` entry in `locales/<language>.json`) for the installed app and its
+store listing. Use **NABI View** for English and **나비 뷰** for Korean.
 
 ## License
 
@@ -81,7 +85,7 @@ sh build/ios.sh --build-only
 ```
 
 On Intel Macs, install `x86_64-apple-ios` instead.
-Output: `target/mobile/<target>/NABI VIEW.app`.
+Output: `target/mobile/<target>/NABI View.app`.
 
 ### Android (development)
 

@@ -2045,6 +2045,46 @@ fn bookmark_key_is_added_once_to_saved_lists_where_it_is_free() {
 }
 
 #[test]
+fn previous_library_bindings_reopen_the_unified_open_screen() {
+    let store_root = tempfile::tempdir().unwrap();
+    let store = isolated(store_root.path());
+    let path = store_root.path().join("previous.json");
+    let mut previous = Settings::default();
+    let rows = previous.keyboard_shortcuts.as_mut().unwrap();
+    let former = rows
+        .iter()
+        .position(|row| row.key == "Primary+Alt+Shift+O")
+        .unwrap();
+    rows[former].action = "recent".into();
+    rows.swap(former, former + 1); // Former default order was image, folder, recent.
+    previous.mouse.back_button = "recent".into();
+    previous.touch.long_press = "recent".into();
+    std::fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+    let migrated = store.import(&path).unwrap();
+    assert_eq!(
+        migrated.keyboard_shortcuts,
+        Settings::default().keyboard_shortcuts
+    );
+    assert_eq!(migrated.mouse.back_button, "open");
+    assert_eq!(migrated.touch.long_press, "open");
+    previous.keyboard_shortcuts = Some(vec![
+        KeyboardShortcut {
+            action: "recent".into(),
+            key: "F4".into(),
+        },
+        KeyboardShortcut {
+            action: "folder".into(),
+            key: "F5".into(),
+        },
+    ]);
+    std::fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+    let rows = store.import(&path).unwrap().keyboard_shortcuts.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!((&*rows[0].action, &*rows[0].key), ("open", "F4"));
+    assert_eq!((&*rows[1].action, &*rows[1].key), ("folder", "F5"));
+}
+
+#[test]
 fn mouse_gestures_default_for_old_files_and_repair_unknown_values_per_gesture() {
     use crate::core::settings::MouseSettings;
     let defaults = MouseSettings::default();
@@ -2063,7 +2103,7 @@ fn mouse_gestures_default_for_old_files_and_repair_unknown_values_per_gesture() 
         (
             "zoom",
             "none",
-            "recent",
+            "open",
             "menu",
             "fullscreen",
             "prev",
@@ -2135,7 +2175,7 @@ fn touch_gestures_default_for_old_files_and_repair_only_invalid_actions() {
     let defaults = TouchSettings::default();
     assert!(defaults.swipe_navigation && defaults.pinch_zoom);
     assert!(defaults.one_finger_pan && defaults.two_finger_pan);
-    assert_eq!(defaults.double_tap, "fit");
+    assert_eq!(defaults.double_tap, "fullscreen");
     assert_eq!(defaults.long_press, "menu");
 
     let root = tempfile::tempdir().unwrap();
@@ -2147,7 +2187,7 @@ fn touch_gestures_default_for_old_files_and_repair_only_invalid_actions() {
     std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
     let imported = store.import(&file).unwrap();
     assert_eq!(imported.touch, defaults);
-    assert_eq!(imported.mouse.double_click, "recent");
+    assert_eq!(imported.mouse.double_click, "open");
 
     // Partial files retain disabled gestures and the other valid action.
     old["touch"] = serde_json::json!({
@@ -2193,7 +2233,7 @@ fn touch_and_mouse_gestures_save_merge_export_and_reset_independently() {
     let mobile = isolated(root.path());
     let mut mouse_edit = desktop.load().unwrap();
     let mut touch_edit = mobile.load().unwrap();
-    mouse_edit.mouse.double_click = "recent".into();
+    mouse_edit.mouse.double_click = "open".into();
     mouse_edit.mouse.wheel = "page".into();
     touch_edit.touch = TouchSettings {
         swipe_navigation: false,

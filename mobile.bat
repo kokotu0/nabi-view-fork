@@ -79,7 +79,7 @@ set "NABI_RESULT=2"
 goto finish
 
 :help
-echo NABI VIEW mobile
+echo NABI View mobile
 echo   mobile.bat preview               Check the phone/tablet layout on this PC
 echo   mobile.bat android               Build, install and run on a connected phone/tablet/emulator
 echo   mobile.bat android --list        List devices and USB authorization status

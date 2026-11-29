@@ -7,7 +7,7 @@ pub struct CursorIdle {
     last_activity: Option<f64>,
     last_position: Option<egui::Pos2>,
     inside: bool,
-    was_fullscreen: bool,
+    fullscreen_visibility: Option<bool>,
 }
 
 impl CursorIdle {
@@ -22,6 +22,8 @@ impl CursorIdle {
                         self.last_position = Some(*position);
                     }
                     Event::MouseMoved(delta) => moved |= *delta != egui::Vec2::ZERO,
+                    // Native focus may change twice before egui delivers a frame.
+                    Event::WindowFocused(true) if fullscreen => self.fullscreen_visibility = None,
                     _ => {}
                 }
             }
@@ -62,9 +64,10 @@ impl CursorIdle {
         // egui-winit ignores cursor icons while its pointer position is absent.
         // A window-local command also restores hiding after keyboard refocus,
         // without waiting for a new mouse movement to establish that position.
-        if fullscreen || self.was_fullscreen {
+        let visibility = fullscreen.then_some(!hidden);
+        if visibility != self.fullscreen_visibility {
             ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(!hidden));
+            self.fullscreen_visibility = visibility;
         }
-        self.was_fullscreen = fullscreen;
     }
 }

@@ -1,4 +1,13 @@
-use super::{ACCENT, MUTED, NARROW_WIDTH, TOUCH_TARGET, egui, tr};
+use super::{
+    ACCENT, HOVER, INK, MUTED, NARROW_WIDTH, SELECTION_FILL, TOUCH_TARGET, egui, focus_ring, tr,
+};
+
+/// Add the icon and title in the current reading direction.
+pub(super) fn heading(ui: &mut egui::Ui, icon: &str, text: egui::RichText) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(28., 24.), egui::Sense::hover());
+    paint(ui.painter(), rect.center(), icon, INK, false);
+    ui.heading(text.color(MUTED));
+}
 
 pub(super) fn button(ui: &mut egui::Ui, name: &str, label: &str, active: bool) -> egui::Response {
     button_with_shortcut(ui, name, label, active, "")
@@ -52,25 +61,24 @@ pub(super) fn sized_button(
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, tr(label)));
     let painter = ui.painter();
-    let color = if active { ACCENT } else { MUTED };
+    let color = match (active, name) {
+        (true, "pin") => INK,
+        (true, _) => ACCENT,
+        (false, _) => MUTED,
+    };
     if active || response.hovered() || response.has_focus() {
         painter.rect_filled(
             rect,
             6.,
-            if active {
-                egui::Color32::from_rgb(48, 62, 39)
+            if active && name != "pin" {
+                SELECTION_FILL
             } else {
-                egui::Color32::from_gray(48)
+                HOVER
             },
         );
     }
     if response.has_focus() {
-        painter.rect_stroke(
-            rect.shrink(1.),
-            5.,
-            egui::Stroke::new(1_f32, ACCENT),
-            egui::StrokeKind::Inside,
-        );
+        focus_ring(painter, rect);
     }
     paint(painter, rect.center(), name, color, active);
     tooltip(response, label, keys)
@@ -121,7 +129,29 @@ pub(super) fn paint(
         painter.line_segment([a, b], stroke);
     };
     match name {
-        "open" | "library-open" => {
+        "open" => {
+            painter.add(egui::Shape::line(
+                vec![
+                    point(-10., 8.),
+                    point(-10., -8.),
+                    point(-4., -8.),
+                    point(-1., -5.),
+                    point(7., -5.),
+                    point(7., -1.),
+                ],
+                stroke,
+            ));
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    point(-10., 8.),
+                    point(-6., -1.),
+                    point(11., -1.),
+                    point(7., 8.),
+                ],
+                stroke,
+            ));
+        }
+        "library-open" => {
             painter.rect_stroke(
                 egui::Rect::from_min_max(point(-10., -9.), point(10., 9.)),
                 2.,
@@ -154,11 +184,6 @@ pub(super) fn paint(
             ));
             line(point(-10., -1.), point(10., -1.));
         }
-        "recent" => {
-            painter.circle_stroke(c, 9., stroke);
-            line(c, point(0., -6.));
-            line(c, point(5., 3.));
-        }
         "bookmark" => {
             painter.add(egui::Shape::closed_line(
                 vec![
@@ -170,6 +195,19 @@ pub(super) fn paint(
                 ],
                 stroke,
             ));
+        }
+        "convert-images" => {
+            painter.rect_stroke(
+                egui::Rect::from_min_max(point(-10., -8.), point(4., 6.)),
+                2.,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            line(point(-8., 3.), point(-4., -2.));
+            line(point(-4., -2.), point(0., 2.));
+            line(point(0., 8.), point(10., 8.));
+            line(point(6., 4.), point(10., 8.));
+            line(point(6., 12.), point(10., 8.));
         }
         "rename" | "normalize-names" => {
             painter.add(egui::Shape::closed_line(
@@ -285,17 +323,26 @@ pub(super) fn paint(
                 ));
             }
         }
-        "check" => {
+        "check" | "select-all" | "clear-selection" => {
+            if name == "select-all" {
+                painter.line_segment([point(-12., 6.), point(-12., -12.)], stroke);
+                painter.line_segment([point(-12., -12.), point(6., -12.)], stroke);
+            }
             painter.rect_stroke(
                 egui::Rect::from_min_max(point(-9., -9.), point(9., 9.)),
                 3.,
                 stroke,
                 egui::StrokeKind::Inside,
             );
-            painter.add(egui::Shape::line(
-                vec![point(-5., 0.), point(-1., 4.), point(6., -4.)],
-                stroke,
-            ));
+            if name == "clear-selection" {
+                line(point(-4., -4.), point(4., 4.));
+                line(point(-4., 4.), point(4., -4.));
+            } else {
+                painter.add(egui::Shape::line(
+                    vec![point(-5., 0.), point(-1., 4.), point(6., -4.)],
+                    stroke,
+                ));
+            }
         }
         "move" => {
             painter.add(egui::Shape::line(
@@ -447,17 +494,27 @@ pub(super) fn paint(
         }
 
         "pin" => {
-            painter.add(egui::Shape::closed_line(
-                vec![
-                    point(-4., -8.),
-                    point(4., -8.),
-                    point(3., -2.),
-                    point(6., 2.),
-                    point(-6., 2.),
-                    point(-3., -2.),
-                ],
-                stroke,
-            ));
+            let head = vec![
+                point(-4., -8.),
+                point(4., -8.),
+                point(3., -2.),
+                point(6., 2.),
+                point(-6., 2.),
+                point(-3., -2.),
+            ];
+            if active {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![head[0], head[1], head[2], head[5]],
+                    color,
+                    egui::Stroke::NONE,
+                ));
+                painter.add(egui::Shape::convex_polygon(
+                    vec![head[5], head[2], head[3], head[4]],
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            }
+            painter.add(egui::Shape::closed_line(head, stroke));
             line(point(0., 2.), point(0., 10.));
         }
         "menu" => {
@@ -476,8 +533,8 @@ pub(super) fn paint(
             painter.add(egui::Shape::closed_line(teeth, stroke));
             painter.circle_stroke(c, 3., stroke);
         }
-        "close" | "settings-close" | "menu-close" | "library-close" | "move-close"
-        | "close-window" => {
+        "close" | "convert-close" | "settings-close" | "menu-close" | "library-close"
+        | "move-close" | "normalize-names-close" | "close-window" => {
             line(point(-6., -6.), point(6., 6.));
             line(point(-6., 6.), point(6., -6.));
         }

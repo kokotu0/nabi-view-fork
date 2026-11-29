@@ -95,7 +95,7 @@ if [ "$mode" = run ]; then
     fi
     device_api=$("$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')
     case "$device_api" in ''|*[!0-9]*) fail 'Could not read the Android API level.' ;; esac
-    [ "$device_api" -ge 31 ] || fail 'NABI VIEW requires Android 12 (API 31) or newer.'
+    [ "$device_api" -ge 31 ] || fail 'NABI View requires Android 12 (API 31) or newer.'
 fi
 ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
 if $windows; then
@@ -184,7 +184,7 @@ else
     $python build/check-android-elf.py "$target_dir/$target/$profile/libnabi_view_android.so"
     cp "$target_dir/$target/$profile/libnabi_view_android.so" "$native_dir/$abi/"
     $python build/notices.py
-    cp target/notices/THIRD_PARTY_NOTICES.txt target/android/assets/
+    cat target/notices/THIRD_PARTY_NOTICES.txt licenses/android-window.txt > target/android/assets/THIRD_PARTY_NOTICES.txt
     cp LICENSE THIRD_PARTY.md target/android/assets/
     cp assets/icons/png/nabi-icon-1024.png target/android/res/drawable-nodpi/nabi_launcher_artwork.png
     # Remove the previous generated legacy icon when reusing an existing build tree.
@@ -218,7 +218,7 @@ application_id=${NABI_ANDROID_APPLICATION_ID:-saro.nabi.view}
 "$adb" -s "$serial" install -r "$(native_path "$apk")"
 # Restart only this app so it runs the freshly installed binary.
 "$adb" -s "$serial" shell am force-stop "$application_id"
-"$adb" -s "$serial" shell am start -W -n "$application_id/dev.nabi.view.MainActivity"
+"$adb" -s "$serial" shell am start -W -n "$application_id/saro.nabi.view.MainActivity"
 if $logs; then
     app_pid=$("$adb" -s "$serial" shell pidof -s "$application_id" | tr -d '\r') || fail 'App exited before log attachment. Inspect: adb logcat -b crash -d'
     [ -n "$app_pid" ] || fail 'App process was not found; inspect the crash buffer.'

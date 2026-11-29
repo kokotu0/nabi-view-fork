@@ -7,9 +7,9 @@ Usage: sh build/package-macos.sh [--target TARGET] [--dmg | --dmg-only] [--no-bu
 
 TARGET: aarch64-apple-darwin | x86_64-apple-darwin | universal
 Without --target, build the Rust host architecture.
-Output: <Cargo target directory>/package/<target>/NABI VIEW.app.
+Output: <Cargo target directory>/package/<target>/NABI View.app.
 Universal uses the universal-apple-darwin directory. CARGO_TARGET_DIR is respected.
-DMG output: <Cargo target directory>/dist/NABI-VIEW-macos-{arm64,x64,universal}.dmg.
+DMG output: <Cargo target directory>/dist/NABI-View-macos-{arm64,x64,universal}.dmg.
 
 Building requires macOS, Rust, Python 3.9+, CMake, Perl and Apple Command Line Tools.
 Intel/Universal compilation also requires NASM for the bundled AVIF codec.
@@ -92,14 +92,14 @@ version=$(printf '%s' "$cargo_metadata" | "$python" -c 'import json, sys; print(
 package_target=$target
 [ "$target" != universal ] || package_target=universal-apple-darwin
 output_dir="$build_dir/package/$package_target"
-output="$output_dir/NABI VIEW.app"
+output="$output_dir/NABI View.app"
 case "$target" in
     aarch64-apple-darwin) dmg_arch=arm64 ;;
     x86_64-apple-darwin) dmg_arch=x64 ;;
     universal) dmg_arch=universal ;;
 esac
 dmg_dir="$build_dir/dist"
-dmg_name="NABI-VIEW-macos-$dmg_arch.dmg"
+dmg_name="NABI-View-macos-$dmg_arch.dmg"
 dmg_output="$dmg_dir/$dmg_name"
 if [ "$print_output" = true ]; then
     printf '%s\n' "$output_dir"
@@ -186,7 +186,7 @@ validate_app() {
         exit 1
     }
     app_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$1/Contents/Info.plist")
-    [ "$app_id" = dev.nabi.NabiView ] || { echo "Unexpected bundle at $1" >&2; exit 1; }
+    [ "$app_id" = saro.nabi.view ] || { echo "Unexpected bundle at $1" >&2; exit 1; }
     codesign --verify --strict "$1"
     "$python" build/check-apple-apis.py "$1"
 }
@@ -243,7 +243,7 @@ restore_output() {
 cleanup() {
     if [ "$replacing" = true ] && [ "$committed" = false ]; then
         if [ "$dmg_only" = false ]; then
-            restore_output "$staging/NABI VIEW.app" "$staging/previous.app" "$output" || return
+            restore_output "$staging/NABI View.app" "$staging/previous.app" "$output" || return
         fi
         if [ "$dmg" = true ]; then
             restore_output "$dmg_staging/$dmg_name" "$dmg_staging/previous.dmg" "$dmg_output" || return
@@ -259,7 +259,7 @@ trap 'exit 143' TERM
 if [ "$dmg_only" = true ]; then
     app=$output
 else
-    app="$staging/NABI VIEW.app"
+    app="$staging/NABI View.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     install -m 644 platforms/macos/Info.plist "$app/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
@@ -274,6 +274,7 @@ else
     else
         install -m 755 "$build_dir/$target/release/nabi-view" "$app/Contents/MacOS/nabi-view"
     fi
+    "$python" build/locales.py --macos-resources "$app/Contents/Resources"
     "$python" build/package_resources.py --macos "$app/Contents/Resources"
     install -m 644 target/notices/THIRD_PARTY_NOTICES.txt "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
     install -m 644 LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
@@ -288,7 +289,7 @@ if [ "$dmg" = true ]; then
     mkdir -p "$dmg_dir"
     dmg_staging=$(mktemp -d "$dmg_dir/.nabi-dmg.XXXXXXXX")
     mkdir -p "$staging/dmg/.background" "$staging/verification"
-    ditto "$app" "$staging/dmg/NABI VIEW.app"
+    ditto "$app" "$staging/dmg/NABI View.app"
     ln -s /Applications "$staging/dmg/Applications"
     xcrun clang -fobjc-arc -framework Cocoa build/macos/dmg-artwork.m -o "$staging/dmg-artwork"
     "$staging/dmg-artwork" "$staging/dmg/.background/background.tiff" \
@@ -298,16 +299,16 @@ if [ "$dmg" = true ]; then
     run_dmg_step '1/6 설치 화면 구성 파일 생성' \
         "$python" build/macos/dmg-layout.py "$staging/dmg"
     run_dmg_step '2/6 디스크 연결 없이 이미지 생성' \
-        hdiutil makehybrid -hfs -default-volume-name 'NABI VIEW' \
+        hdiutil makehybrid -hfs -default-volume-name 'NABI View' \
         -o "$staging/uncompressed.dmg" "$staging/dmg"
     # DiscRecording can synthesize Finder metadata for files in the signed
     # bundle. Normalize it and verify the actual image contents before signing
     # off on the extracted app, rather than checking only the source bundle.
     run_dmg_step '3/6 이미지 내부 앱 검증' \
         "$python" build/macos/hfs-image.py "$staging/uncompressed.dmg" \
-        "$staging/dmg/NABI VIEW.app" "$staging/verification/NABI VIEW.app"
+        "$staging/dmg/NABI View.app" "$staging/verification/NABI View.app"
     run_dmg_step '4/6 이미지에서 꺼낸 앱 서명 검증' \
-        codesign --verify --strict "$staging/verification/NABI VIEW.app"
+        codesign --verify --strict "$staging/verification/NABI View.app"
     run_dmg_step '5/6 최종 DMG 압축' \
         hdiutil convert "$staging/uncompressed.dmg" -format UDZO -o "$dmg_staging/$dmg_name"
     run_dmg_step '6/6 최종 DMG 무결성 검사' hdiutil verify "$dmg_staging/$dmg_name"
@@ -316,7 +317,7 @@ if [ "$dmg_only" = false ]; then
     if [ -e "$output" ]; then
         # Replace only a previous bundle generated at our output path.
         old_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$output/Contents/Info.plist")
-        [ "$old_id" = dev.nabi.NabiView ] || { echo "Unexpected bundle at $output" >&2; exit 1; }
+        [ "$old_id" = saro.nabi.view ] || [ "$old_id" = dev.nabi.NabiView ] || { echo "Unexpected bundle at $output" >&2; exit 1; }
     fi
 fi
 # Keep all previous outputs until the entire replacement succeeds. The trap

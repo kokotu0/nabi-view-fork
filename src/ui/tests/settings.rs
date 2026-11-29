@@ -17,8 +17,8 @@ fn touch_settings_edit_and_reset_independently_on_phones_and_tablets() {
             ..Default::default()
         });
         window.screen_size = size;
-        window.wait_for("1 / 5");
-        window.click(window.titlebar_icon("settings").rect.center());
+        window.wait_for("(1/5)");
+        window.open_settings();
         for _ in 0..3 {
             window.draw(None);
         }
@@ -82,7 +82,7 @@ fn shortcut_toolbar_keeps_equal_heights_and_wraps_whole_controls() {
             ..Default::default()
         });
         window.reveal_controls();
-        window.click(window.titlebar_icon("settings").rect.center());
+        window.open_settings();
         window.click(window.label_position(crate::i18n::tr("keyboard-shortcuts")));
         for width in [320., 390., 560., 1080.] {
             window.screen_size = egui::vec2(width, 760.);
@@ -156,7 +156,7 @@ fn shortcut_toolbar_keeps_equal_heights_and_wraps_whole_controls() {
 fn shortcut_changes_render_the_current_value_in_toasts() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     for (key, expected) in [
         (Key::Period, "슬라이드 쇼 간격: 1.1 초"),
         (Key::Comma, "슬라이드 쇼 간격: 1.0 초"),
@@ -164,12 +164,12 @@ fn shortcut_changes_render_the_current_value_in_toasts() {
         (Key::T, "좌우 반전: 꺼짐"),
         (Key::Y, "상하 반전: 켜짐"),
         (Key::Y, "상하 반전: 꺼짐"),
-        (Key::OpenBracket, "배치: 양면 (오른쪽에서 왼쪽)"),
-        (Key::CloseBracket, "배치: 양면 (왼쪽에서 오른쪽)"),
-        (Key::P, "배치: 단면 보기"),
-        (Key::Num1, "이미지 표시: 실제 크기(100%)"),
+        (Key::OpenBracket, "배치: 양면 (왼쪽)"),
+        (Key::CloseBracket, "배치: 양면 (오른쪽)"),
+        (Key::P, "배치: 한 장 보기"),
+        (Key::Num1, "이미지 표시: 원본 크기"),
         (Key::Equals, "배율: 125%"),
-        (Key::Num0, "이미지 표시: 이미지 전체 맞춤"),
+        (Key::Num0, "이미지 표시: 전체 맞춤"),
         (Key::Space, "체크한 이미지 수: 1"),
         (Key::Space, "체크한 이미지 수: 0"),
         (Key::Q, "슬라이드 쇼: 켜짐"),
@@ -206,16 +206,10 @@ fn phone_swipe_turns_pages_and_settings_uses_full_width() {
     let _phone = PhonePreview::enter();
     let mut window = TestWindow::sample();
     window.screen_size = egui::vec2(390., 844.);
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     assert!(!window.drag_pointer(egui::pos2(300., 400.), egui::vec2(-150., 0.)));
     window.wait_for("02 Pelagic.png");
-    let settings = window
-        .ctx
-        .read_response(egui::Id::unique(("titlebar", "settings")))
-        .unwrap()
-        .rect
-        .center();
-    window.click(settings);
+    window.open_settings();
     for _ in 0..3 {
         window.draw(None);
     }
@@ -299,14 +293,21 @@ fn fullscreen_cursor_stays_hidden_after_keyboard_refocus_until_mouse_moves() {
     window.focused = true;
     window.draw_events(vec![Event::WindowFocused(true)], egui::Modifiers::NONE);
     assert!(window.ctx.input(|i| i.pointer.hover_pos().is_none()));
+    assert!(
+        window
+            .viewport_commands
+            .contains(&egui::ViewportCommand::CursorVisible(false)),
+        "Native cursor hiding must not depend on a fresh hover position"
+    );
     for key in [None, Some(Key::ArrowRight), Some(Key::ArrowLeft)] {
         window.draw(key);
         assert_eq!(window.cursor, egui::CursorIcon::None);
         assert!(
-            window
+            !window
                 .viewport_commands
-                .contains(&egui::ViewportCommand::CursorVisible(false)),
-            "Native cursor hiding must not depend on a fresh hover position"
+                .iter()
+                .any(|cmd| matches!(cmd, egui::ViewportCommand::CursorVisible(_))),
+            "An unchanged cursor must not request another native frame"
         );
     }
 
@@ -480,7 +481,7 @@ fn animated_avif_updates_displayed_pixels_and_settings_background() {
     for settings_open in [false, true] {
         if settings_open {
             window.reveal_controls();
-            window.click(window.titlebar_icon("settings").rect.center());
+            window.open_settings();
             assert!(
                 window
                     .draw(None)
@@ -531,8 +532,9 @@ fn close_all_shortcut_works_in_settings_and_can_be_removed() {
                 .retain(|row| row.action != "close-all");
         }
         let mut window = TestWindow::open_with_settings(None, &settings);
-        window.reveal_controls();
-        window.click(window.titlebar_icon("settings").rect.center());
+        window.draw(Some(Key::Escape));
+        window.draw(None);
+        window.open_settings();
         window.draw_events(vec![key_event(Key::Q, true, false, modifiers)], modifiers);
         assert_eq!(
             window
@@ -544,7 +546,7 @@ fn close_all_shortcut_works_in_settings_and_can_be_removed() {
 }
 
 #[test]
-fn toolbar_gap_moves_window_and_settings_button_remains_clickable() {
+fn toolbar_gap_moves_window_and_open_button_remains_clickable() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("01 Alpine Light.png");
@@ -568,22 +570,22 @@ fn toolbar_gap_moves_window_and_settings_button_remains_clickable() {
         "Status bar drag panned the photo"
     );
 
-    let settings = window.titlebar_icon("settings").rect.center();
+    let open = window.titlebar_icon("open").rect.center();
     assert!(
-        !window.drag_pointer(settings, egui::pos2(500., 25.) - settings),
-        "Dragging from Settings onto the toolbar background started a window drag"
+        !window.drag_pointer(open, egui::pos2(500., 25.) - open),
+        "Dragging from Open onto the toolbar background started a window drag"
     );
     assert_eq!(
         window.photo_rects(),
         before,
-        "Dragging the Settings button panned the photo"
+        "Dragging the Open button panned the photo"
     );
-    window.pointer(settings.x, settings.y);
+    window.pointer(open.x, open.y);
     assert!(!window.started_window_drag());
     for pressed in [true, false] {
         window.draw_events(
             vec![Event::PointerButton {
-                pos: settings,
+                pos: open,
                 button: egui::PointerButton::Primary,
                 pressed,
                 modifiers: egui::Modifiers::NONE,
@@ -598,8 +600,8 @@ fn toolbar_gap_moves_window_and_settings_button_remains_clickable() {
     let text = window.draw(None).0;
     assert!(!window.started_window_drag());
     assert!(
-        text.contains(crate::i18n::test_tr("General")),
-        "Settings button no longer opens its window: {text}"
+        text.contains(crate::i18n::tr("bookmarks")),
+        "Open button no longer opens its window: {text}"
     );
 }
 
@@ -609,7 +611,7 @@ fn flip_shortcuts_preserve_source_pixels_navigation_and_reopened_view() {
     // These portrait fixtures must fit the half-width slots for this two-page test.
     window.screen_size.x = 1280.;
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::H));
     let first_path = window
         ._images
@@ -683,7 +685,7 @@ fn flip_shortcuts_preserve_source_pixels_navigation_and_reopened_view() {
         Ok(store),
     );
     window.reveal_controls();
-    window.wait_for("1–2 / 5");
+    window.wait_for("(1–2/5)");
     assert_canvas_flips(&window, true, true);
     window.draw(Some(Key::Y));
     assert_canvas_flips(&window, true, false);
@@ -694,7 +696,7 @@ fn flip_shortcuts_preserve_source_pixels_navigation_and_reopened_view() {
 fn alternate_navigation_and_direct_layout_shortcuts_keep_the_current_page() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::H));
     // Focus outlines share the thumbnail Area's opening fade. Inspect their
     // final color only after that animation has completed.
@@ -746,9 +748,9 @@ fn alternate_navigation_and_direct_layout_shortcuts_keep_the_current_page() {
     assert!(!window.draw(None).0.contains("PNG"));
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[test]
-#[ignore = "Requires a desktop user session; moves only unique test fixtures through the Recycle Bin"]
+#[ignore = "Requires a desktop user session; moves only unique test fixtures through the OS trash"]
 fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
     use crate::i18n::tr;
 
@@ -779,17 +781,17 @@ fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
         },
     );
     window.reveal_controls();
-    window.wait_for("1 / 4");
+    window.wait_for("(1/4)");
     window.draw(Some(Key::H));
 
     // Check two images, then leave their pages. Delete must prefer the checks
     // over the currently focused third image.
     shift_navigation(&mut window, Key::ArrowRight);
     window.draw(Some(Key::ArrowRight));
-    window.wait_for("3 / 4");
+    window.wait_for("(3/4)");
     window.draw(Some(Key::Delete));
     window.wait_for(tr("images-moved-to-trash"));
-    window.wait_for("1 / 2");
+    window.wait_for("(1/2)");
     assert!(!paths[0].exists() && !paths[1].exists());
     assert!(paths[2].exists() && paths[3].exists());
 
@@ -797,13 +799,14 @@ fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
     // focused image and records a separate undo batch.
     window.draw(Some(Key::Delete));
     window.wait_for(tr("images-moved-to-trash"));
-    window.wait_for("1 / 1");
+    window.wait_for("(1/1)");
     assert!(!paths[2].exists() && paths[3].exists());
 
-    let undo = |window: &mut TestWindow| {
+    let press_undo = |window: &mut TestWindow| {
         let modifiers = egui::Modifiers {
             command: true,
-            ctrl: true,
+            ctrl: !cfg!(target_os = "macos"),
+            mac_cmd: cfg!(target_os = "macos"),
             ..Default::default()
         };
         window.draw_events(
@@ -812,27 +815,60 @@ fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
                 .into(),
             modifiers,
         );
-        window.wait_for(tr("images-restored-from-trash"));
     };
-    undo(&mut window);
-    window.wait_for("2 / 2");
+    press_undo(&mut window);
+    window.wait_for(tr("images-restored-from-trash"));
+    window.wait_for("(2/2)");
     assert!(!paths[0].exists() && !paths[1].exists());
     assert!(paths[2].exists() && paths[3].exists());
-    undo(&mut window);
-    window.wait_for("4 / 4");
+    press_undo(&mut window);
+    window.wait_for(tr("images-restored-from-trash"));
+    window.wait_for("(4/4)");
     assert!(paths.iter().all(|path| path.is_file()));
-
-    // The current fourth page anchors a 3–4 spread. With no checks remaining,
-    // the fallback must trash and restore both images as one operation.
+    let checked = |window: &mut TestWindow| {
+        settle_checks(window);
+        paths
+            .iter()
+            .map(|path| {
+                window
+                    .ctx
+                    .read_response(egui::Id::unique(("thumbnail-check", path)))
+                    .is_some()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(checked(&mut window), [true, true, false, false]);
+    // Clear the restored batch. The current fourth page anchors a 3–4 spread.
+    window.draw(Some(Key::Escape));
+    assert_eq!(checked(&mut window), [false; 4]);
     window.draw(Some(Key::CloseBracket));
-    window.wait_for("3–4 / 4");
+    window.wait_for("(3–4/4)");
     window.draw(Some(Key::Delete));
     window.wait_for(tr("images-moved-to-trash"));
-    window.wait_for("1–2 / 2");
+    window.wait_for("(1–2/2)");
     assert!(paths[0].exists() && paths[1].exists());
     assert!(!paths[2].exists() && !paths[3].exists());
-    undo(&mut window);
-    window.wait_for("1–2 / 4");
+    press_undo(&mut window);
+    window.wait_for(tr("images-restored-from-trash"));
+    window.wait_for("(1–2/4)");
+    assert_eq!(checked(&mut window), [false, false, true, true]);
+    // One more undo reaches the earlier Escape, without another disk operation.
+    press_undo(&mut window);
+    assert_eq!(checked(&mut window), [true, true, false, false]);
+    // A name collision leaves just the failed file at the top of the history.
+    window.draw(Some(Key::Delete));
+    window.wait_for(tr("images-moved-to-trash"));
+    std::fs::write(&paths[0], b"collision fixture").unwrap();
+    press_undo(&mut window);
+    window.wait_for(tr(
+        "some-images-could-not-be-processed-check-the-error-details",
+    ));
+    assert_eq!(checked(&mut window), [false, true, false, false]);
+    assert_eq!(std::fs::read(&paths[0]).unwrap(), b"collision fixture");
+    std::fs::remove_file(&paths[0]).unwrap();
+    press_undo(&mut window);
+    window.wait_for(tr("images-restored-from-trash"));
+    assert_eq!(checked(&mut window), [true, false, false, false]);
     for (path, original) in paths.iter().zip(original_bytes) {
         assert_eq!(std::fs::read(path).unwrap(), original, "{}", path.display());
     }
@@ -843,7 +879,7 @@ fn settings_sidebar_switches_the_right_hand_content() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("01 Alpine Light.png");
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     let text = window.draw(None).0;
     for category in [
         "General",
@@ -928,8 +964,8 @@ fn shortcut_text_filter_matches_names_and_keys_and_edits_the_original_row() {
             ..Default::default()
         });
         window.reveal_controls();
-        window.wait_for("1 / 5");
-        window.click(window.titlebar_icon("settings").rect.center());
+        window.wait_for("(1/5)");
+        window.open_settings();
         window.click(window.label_position(tr("keyboard-shortcuts")));
         let filter_id = egui::Id::unique("shortcut-filter");
         let primary = egui::Modifiers {
@@ -1035,10 +1071,10 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     // Even an empty shortcut list can be edited entirely through the controls.
     window.click(window.titlebar_icon("pin").rect.center());
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     window.click(window.label_position("Keyboard shortcuts"));
     let text = window.draw(None).0;
     assert!(text.contains(crate::i18n::tr("no-shortcuts-use-add-to-create-one")));
@@ -1113,11 +1149,11 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
     window.click(window.label_position("Clear shortcut search"));
     close_settings_screen(&mut window);
     window.draw(Some(Key::J));
-    assert!(window.draw(None).0.contains("2 / 5"));
+    assert!(window.draw(None).0.contains("(2/5)"));
     window.draw(Some(Key::K));
-    assert!(window.draw(None).0.contains("3 / 5"));
+    assert!(window.draw(None).0.contains("(3/5)"));
 
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     window.click(shortcut_row(&window, 0).rect.center());
     window.wait_for("Edit shortcut");
     window.click(window.label_position("J"));
@@ -1180,12 +1216,12 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
     for key in [Key::ArrowRight, Key::L, Key::K] {
         window.draw(Some(key));
         assert!(
-            window.draw(None).0.contains("3 / 5"),
+            window.draw(None).0.contains("(3/5)"),
             "Empty list restored a default binding"
         );
     }
 
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     window.click(window.label_position("Reset shortcuts"));
     assert!(window.draw(None).0.contains("Reset all shortcuts?"));
     assert_eq!(
@@ -1265,7 +1301,7 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
     );
     close_settings_screen(&mut window);
     window.draw(Some(Key::ArrowRight));
-    assert!(window.draw(None).0.contains("4 / 5"));
+    assert!(window.draw(None).0.contains("(4/5)"));
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1276,7 +1312,7 @@ fn default_ctrl_s_opens_settings_alongside_primary_comma() {
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     assert!(!window.draw(None).0.contains("Keyboard shortcuts"));
     // Control is Primary on Windows/Linux and a separate modifier on macOS.
     let modifiers = egui::Modifiers {
@@ -1305,7 +1341,7 @@ fn imported_ctrl_shortcut_matches_platform_input_and_shortcut_search() {
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.click(window.titlebar_icon("pin").rect.center());
     let ctrl_o = |window: &mut TestWindow| {
         let modifiers = egui::Modifiers {
@@ -1322,8 +1358,8 @@ fn imported_ctrl_shortcut_matches_platform_input_and_shortcut_search() {
         );
     };
     ctrl_o(&mut window);
-    assert!(window.draw(None).0.contains("2 / 5"));
-    window.click(window.titlebar_icon("settings").rect.center());
+    assert!(window.draw(None).0.contains("(2/5)"));
+    window.open_settings();
     window.click(window.label_position("Keyboard shortcuts"));
     window.click(window.label_position("Search by shortcut"));
     ctrl_o(&mut window);
@@ -1342,7 +1378,7 @@ fn imported_ctrl_shortcut_matches_platform_input_and_shortcut_search() {
     window.click(window.label_position("Clear shortcut search"));
     close_settings_screen(&mut window);
     assert!(
-        window.draw(None).0.contains("2 / 5"),
+        window.draw(None).0.contains("(2/5)"),
         "Searching must not execute the matched action"
     );
 }
@@ -1358,25 +1394,25 @@ fn a_partial_shortcut_list_runs_only_its_registered_rows() {
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.click(window.titlebar_icon("pin").rect.center());
     for key in [Key::D, Key::ArrowRight, Key::N] {
         window.draw(Some(key));
         assert!(
-            window.draw(None).0.contains("1 / 5"),
+            window.draw(None).0.contains("(1/5)"),
             "Unregistered key {key:?} ran a default action"
         );
     }
     window.draw(Some(Key::J));
-    assert!(window.draw(None).0.contains("2 / 5"));
+    assert!(window.draw(None).0.contains("(2/5)"));
     for key in [Key::A, Key::ArrowLeft, Key::W, Key::Home, Key::S, Key::End] {
         window.draw(Some(key));
         assert!(
-            window.draw(None).0.contains("2 / 5"),
+            window.draw(None).0.contains("(2/5)"),
             "Missing action acquired a default key {key:?}"
         );
     }
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     window.click(window.label_position("Keyboard shortcuts"));
     let text = window.draw(None).0;
     assert!(text.contains("Next page or spread"));
@@ -1406,9 +1442,9 @@ fn resetting_a_legacy_shortcut_map_removes_its_window_binding_before_navigation(
         ..Default::default()
     });
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.click(window.titlebar_icon("pin").rect.center());
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     window.click(window.label_position("Keyboard shortcuts"));
     let text = window.draw(None).0;
     assert!(text.contains("New window"));
@@ -1433,7 +1469,7 @@ fn resetting_a_legacy_shortcut_map_removes_its_window_binding_before_navigation(
     );
     close_settings_screen(&mut window);
     window.draw(Some(Key::D));
-    assert!(window.draw(None).0.contains("2 / 5"));
+    assert!(window.draw(None).0.contains("(2/5)"));
 }
 
 #[test]
@@ -1444,7 +1480,7 @@ fn about_f1_opens_settings_integrates_licenses_and_preserves_image() {
     window.draw(Some(Key::F1));
     let text = window.draw(None).0;
     let version = format!("v{}", env!("CARGO_PKG_VERSION"));
-    let brand_y = window.label_position("NABI VIEW").y;
+    let brand_y = window.label_position(crate::i18n::tr("app-name")).y;
     let version_y = window.label_position(&version).y;
     let website_y = window.label_position(env!("CARGO_PKG_HOMEPAGE")).y;
     let licenses_y = window
@@ -1454,13 +1490,18 @@ fn about_f1_opens_settings_integrates_licenses_and_preserves_image() {
     assert!(text.contains(crate::i18n::test_tr("Open source licenses")));
     assert!(text.contains(crate::i18n::test_tr("General")));
     assert!(text.contains(crate::i18n::test_tr("About")));
-    assert!(text.contains("NABI VIEW · MIT"));
+    assert!(text.contains(&format!("{} · MIT", crate::i18n::tr("app-name"))));
     assert!(text.contains("ab_glyph"));
     assert!(!text.contains("Permission is hereby granted"));
     window.click(window.label_position(crate::i18n::tr("show-full-license-texts")));
     assert!(window.draw(None).0.contains("Permission is hereby granted"));
     window.click(window.label_position(crate::i18n::tr("show-full-license-texts")));
-    assert!(window.draw(None).0.contains("NABI VIEW · MIT"));
+    assert!(
+        window
+            .draw(None)
+            .0
+            .contains(&format!("{} · MIT", crate::i18n::tr("app-name")))
+    );
     assert!(!window.titlebar_visible());
     window.draw(Some(Key::ArrowRight));
     window.draw(None);
@@ -1493,7 +1534,7 @@ fn f1_switches_settings_to_about_and_licenses_stay_in_settings() {
     let mut window = TestWindow::open(None);
     window.draw(Some(Key::Escape));
     window.reveal_controls();
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     window.draw(None);
     window.draw(Some(Key::F1));
     window.draw(None);
@@ -1523,7 +1564,7 @@ fn settings_replaces_viewer_and_close_returns_without_exiting() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("01 Alpine Light.png");
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     let text = window.draw(None).0;
     assert!(text.contains(crate::i18n::test_tr("Language")));
     assert!(!window.titlebar_visible());
@@ -1544,7 +1585,7 @@ fn settings_blank_space_moves_window_but_controls_do_not() {
     let mut window = TestWindow::open(None);
     window.draw(Some(Key::Escape));
     window.reveal_controls();
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     for start in [
         egui::pos2(500., 28.),
         egui::pos2(80., 690.),
@@ -1655,7 +1696,7 @@ fn modified_mouse_input_respects_settings_and_zoom_editing() {
     };
     let mut window = TestWindow::sample();
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::H));
     let before = window.photo_rects();
     window.click(zoom_widget(&window, "zoom-value").rect.center());
@@ -1674,7 +1715,7 @@ fn modified_mouse_input_respects_settings_and_zoom_editing() {
     window.draw(None);
     assert_eq!(window.photo_rects(), before);
 
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     window.draw(None);
     let settings_photo = window.photo_rects();
     window.drag_pointer_with_modifiers(egui::pos2(950., 690.), egui::vec2(-30., 0.), modifiers);

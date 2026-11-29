@@ -134,7 +134,7 @@ fn run() -> Result<(), String> {
         .as_secs();
     attributes.extend(text_chunk("Thumb::MTime", &modified.to_string()));
     attributes.extend(text_chunk("Thumb::Size", &metadata.len().to_string()));
-    attributes.extend(text_chunk("Software", "NABI VIEW"));
+    attributes.extend(text_chunk("Software", "NABI View"));
     bytes.splice(33..33, attributes); // Immediately after the mandatory IHDR.
     let parent = output
         .parent()

@@ -1,3 +1,4 @@
+pub(crate) mod convert;
 use eframe::egui;
 use image::{DynamicImage, GenericImageView, ImageDecoder, ImageReader, Limits};
 pub(crate) mod animation;
@@ -1215,6 +1216,24 @@ fn decode(path: &Path, max_side: u32, live: &dyn Fn() -> bool) -> Result<Frame, 
         return Ok(frame);
     }
     reader.limits(limits);
+    let (image, size, icc, orientation) = read_original(path, &extension, reader, live)?;
+    finish_still(image, size, max_side, icc.as_deref(), orientation, live)
+}
+
+fn read_original<'a>(
+    path: &Path,
+    extension: &str,
+    reader: ImageReader<BufReader<CancelReader<'a>>>,
+    live: &'a dyn Fn() -> bool,
+) -> Result<
+    (
+        DynamicImage,
+        [u32; 2],
+        Option<Vec<u8>>,
+        image::metadata::Orientation,
+    ),
+    String,
+> {
     let mut decoder: Box<dyn ImageDecoder + '_> = if extension == "jxl" {
         let file = fs::File::open(path).map_err(|e| e.to_string())?;
         let mut decoder =
@@ -1249,7 +1268,7 @@ fn decode(path: &Path, max_side: u32, live: &dyn Fn() -> bool) -> Result<Frame, 
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     let image =
         DynamicImage::from_decoder(decoder).map_err(|e| format!("Image decoding failed. {e}"))?;
-    finish_still(image, [w, h], max_side, icc.as_deref(), orientation, live)
+    Ok((image, [w, h], icc, orientation))
 }
 
 /// Shared tail of still decoders: `image` may already be reduced (for example

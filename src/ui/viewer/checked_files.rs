@@ -1,15 +1,27 @@
 use super::*;
-use crate::platform::trash::{RestoreBatchResult, TrashBatchResult, TrashEntry};
+#[cfg(any(not(target_os = "ios"), test))]
+use crate::platform::trash::TrashBatchResult;
+use crate::platform::trash::{RestoreBatchResult, TrashEntry};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 pub(super) struct FileJob {
     receiver: Receiver<FileResult>,
-    // A disconnected worker must not discard the last undo batch.
-    undo_backup: Option<Vec<TrashEntry>>,
+    folder: Option<PathBuf>,
+}
+
+pub(super) enum UndoEntry {
+    Selection(HashSet<PathBuf>),
+    Trash(Vec<TrashEntry>),
+    // Reserve the command's place while its worker runs. A restore keeps the
+    // original batch here until we know which entries still need a retry.
+    Pending(Option<Vec<TrashEntry>>),
 }
 
 enum FileResult {
+    #[cfg(any(not(target_os = "ios"), test))]
     Trashed(TrashBatchResult),
+    #[cfg(target_os = "ios")]
+    Originals(Vec<(PathBuf, i32)>),
     Restored(RestoreBatchResult),
     Moved(crate::core::file_move::MoveResult),
     Renamed(crate::core::file_rename::RenameResult),
@@ -28,6 +40,51 @@ pub(super) struct CheckNavigation {
 }
 
 impl Viewer {
+    pub(super) fn clear_selection(&mut self, ctx: &egui::Context) {
+        if !self.checked.is_empty() {
+            self.check_navigation = None;
+            self.release_held_input();
+            self.pending_steps
+                .retain(|(_, step)| !matches!(step, NavigationStep::Check));
+            self.undo_history
+                .push(UndoEntry::Selection(std::mem::take(&mut self.checked)));
+            self.show_action_toast("check", ctx);
+        }
+    }
+
+    pub(super) fn forget_selection(&mut self) {
+        self.checked.clear();
+        self.undo_history
+            .retain(|entry| !matches!(entry, UndoEntry::Selection(_)));
+    }
+
+    pub(super) fn undo_target(&self) -> Option<usize> {
+        let index = self.undo_history.iter().rposition(|entry| match entry {
+            UndoEntry::Selection(paths) => self.files.iter().any(|p| paths.contains(p)),
+            _ => true,
+        })?;
+        match &self.undo_history[index] {
+            UndoEntry::Selection(_) => Some(index),
+            UndoEntry::Trash(_) if self.file_job.is_none() && !self.in_archive() => Some(index),
+            _ => None,
+        }
+    }
+
+    fn finish_pending_undo(&mut self, result: Option<Vec<TrashEntry>>) {
+        if let Some(index) = self
+            .undo_history
+            .iter()
+            .position(|e| matches!(e, UndoEntry::Pending(_)))
+        {
+            let UndoEntry::Pending(backup) = self.undo_history.remove(index) else {
+                unreachable!()
+            };
+            if let Some(entries) = result.or(backup).filter(|entries| !entries.is_empty()) {
+                self.undo_history.insert(index, UndoEntry::Trash(entries));
+            }
+        }
+    }
+
     #[cfg(all(target_os = "macos", not(test)))]
     fn authorize_file_folders(
         &mut self,
@@ -195,7 +252,7 @@ impl Viewer {
         let focused_path = self.files.get(self.focus_index).cloned();
         self.random = !self.random;
         if self.random {
-            self.checked.clear();
+            self.forget_selection();
             shuffle_paths(&mut self.files);
             self.focus(0);
         } else {
@@ -214,38 +271,36 @@ impl Viewer {
         if !self.random_prompt {
             return;
         }
-        let response = egui::Modal::new(egui::Id::unique("random-clears-checks")).show(ctx, |ui| {
-            ui.heading(tr("clear-checks-and-enable-random-order-confirm"));
-            ui.label(tr("enabling-random-order-will-clear-all-checks"));
-            ui.horizontal(|ui| {
-                if ui.button(tr("cancel")).clicked() {
-                    self.random_prompt = false;
-                }
-                if ui.button(tr("clear-checks-and-continue")).clicked() {
-                    self.random_prompt = false;
-                    self.toggle_random();
-                    self.show_action_toast("random", ctx);
-                }
-            });
-        });
-        if response.should_close() {
+        if let Some(accept) = confirmation::show(
+            ctx,
+            "random-clears-checks",
+            "clear-checks-and-enable-random-order-confirm",
+            Some("enabling-random-order-will-clear-all-checks"),
+            "clear-checks-and-continue",
+        ) {
             self.random_prompt = false;
+            if accept {
+                self.toggle_random();
+                self.show_action_toast("random", ctx);
+            }
         }
     }
 
     pub(super) fn paint_check(&self, ui: &mut egui::Ui, thumbnail: Rect, path: &Path) {
+        let scale = (thumbnail.width() / 22.).clamp(0., 1.);
         let badge = Rect::from_min_size(
-            thumbnail.right_top() + egui::vec2(-20., 2.),
-            egui::vec2(18., 18.),
+            thumbnail.right_top() + egui::vec2(-20., 2.) * scale,
+            egui::Vec2::splat(18. * scale),
         );
-        ui.painter().rect_filled(badge, 4., ACCENT);
+        ui.painter().rect_filled(badge.expand(scale), 5., ON_ACCENT);
+        ui.painter().rect_filled(badge, 4., CHECKED);
         ui.painter().add(egui::Shape::line(
             vec![
-                badge.min + egui::vec2(4., 9.),
-                badge.min + egui::vec2(8., 13.),
-                badge.min + egui::vec2(14., 5.),
+                badge.min + egui::vec2(4., 9.) * scale,
+                badge.min + egui::vec2(8., 13.) * scale,
+                badge.min + egui::vec2(14., 5.) * scale,
             ],
-            egui::Stroke::new(2_f32, BAR),
+            egui::Stroke::new(2. * scale, ON_ACCENT),
         ));
         ui.interact(
             badge,
@@ -284,7 +339,6 @@ impl Viewer {
         &mut self,
         ctx: &egui::Context,
         name: &str,
-        undo_backup: Option<Vec<TrashEntry>>,
         work: impl FnOnce() -> FileResult + Send + 'static,
     ) -> Result<(), String> {
         let (sender, receiver) = mpsc::channel();
@@ -298,7 +352,7 @@ impl Viewer {
             .map_err(|error| error.to_string())?;
         self.file_job = Some(FileJob {
             receiver,
-            undo_backup,
+            folder: self.folder.clone(),
         });
         Ok(())
     }
@@ -310,22 +364,61 @@ impl Viewer {
         }
         let paths = self.file_targets();
         if paths.is_empty() {
+            self.show_toast(ctx, tr("original-delete-unavailable"));
             return;
         }
-        #[cfg(all(target_os = "macos", not(test)))]
-        let Some(scopes) = self.authorize_file_folders(&paths, None) else {
-            return;
-        };
-        match self.spawn_file_job(ctx, "trash-images", None, move || {
-            #[cfg(all(target_os = "macos", not(test)))]
-            let _scopes = scopes;
-            FileResult::Trashed(crate::platform::trash::move_to_trash(paths))
-        }) {
-            Ok(()) if !REMOVES_FROM_LIST => {
-                self.show_toast(ctx, tr("moving-images-to-trash-dialog"));
+        #[cfg(target_os = "ios")]
+        {
+            let Some(batch) = self.mobile_selection.as_ref() else {
+                self.show_toast(ctx, tr("original-delete-unavailable"));
+                return;
+            };
+            let source = batch
+                .source()
+                .map(|record| record.id.clone())
+                .unwrap_or_default();
+            let folder = batch.is_folder();
+            let Some(tokens) = paths
+                .iter()
+                .map(|p| batch.original_tokens.get(p).cloned())
+                .collect::<Option<Vec<_>>>()
+            else {
+                self.show_toast(ctx, tr("original-delete-unavailable"));
+                return;
+            };
+            let result = self.spawn_file_job(ctx, "delete-originals", move || {
+                let results = crate::platform::mobile::delete_originals(&source, folder, &tokens);
+                let outcomes: Vec<_> = paths.into_iter().zip(results).collect();
+                for (path, result) in &outcomes {
+                    if *result == 0 {
+                        crate::core::documents::retire_deleted_copy(path);
+                    }
+                }
+                FileResult::Originals(outcomes)
+            });
+            if let Err(e) = result {
+                self.show_toast(ctx, e);
             }
-            Ok(()) => {}
-            Err(error) => self.last_error = error,
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            #[cfg(all(target_os = "macos", not(test)))]
+            let Some(scopes) = self.authorize_file_folders(&paths, None) else {
+                return;
+            };
+            match self.spawn_file_job(ctx, "trash-images", move || {
+                #[cfg(all(target_os = "macos", not(test)))]
+                let _scopes = scopes;
+                FileResult::Trashed(crate::platform::trash::move_to_trash(paths))
+            }) {
+                Ok(()) => {
+                    self.undo_history.push(UndoEntry::Pending(None));
+                    if !REMOVES_FROM_LIST {
+                        self.show_toast(ctx, tr("moving-images-to-trash-dialog"));
+                    }
+                }
+                Err(error) => self.last_error = error,
+            }
         }
     }
 
@@ -342,7 +435,7 @@ impl Viewer {
         let Some(scopes) = self.authorize_file_folders(&paths, Some(&destination)) else {
             return;
         };
-        match self.spawn_file_job(ctx, "move-images", None, move || {
+        match self.spawn_file_job(ctx, "move-images", move || {
             #[cfg(all(target_os = "macos", not(test)))]
             let _scopes = scopes;
             FileResult::Moved(crate::core::file_move::move_files(paths, &destination))
@@ -381,12 +474,18 @@ impl Viewer {
         let Some(scopes) = self.authorize_file_folders(&paths, None) else {
             return;
         };
-        match self.spawn_file_job(ctx, "rename-images", None, move || {
+        let (progress, receiver) = mpsc::channel();
+        match self.spawn_file_job(ctx, "rename-images", move || {
             #[cfg(all(target_os = "macos", not(test)))]
             let _scopes = scopes;
-            FileResult::Renamed(crate::core::file_rename::rename(checked))
+            FileResult::Renamed(crate::core::file_rename::rename(checked, |index| {
+                let _ = progress.send(index);
+            }))
         }) {
             Ok(()) => {
+                if let Some(dialog) = &mut self.rename_dialog {
+                    dialog.progress = Some(receiver);
+                }
                 // Ignore snapshots and decode replies from before/during staging.
                 self.folder_watch = None;
                 self.listing = None;
@@ -408,17 +507,35 @@ impl Viewer {
         }
     }
 
-    pub(super) fn undo_trash(&mut self, ctx: &egui::Context) {
-        if self.file_job.is_some() {
-            self.show_toast(ctx, tr("a-file-operation-is-still-in-progress"));
-            return;
-        }
-        // The batch leaves the history only once its worker has started.
-        let Some(entries) = self.trash_history.last().cloned() else {
-            self.show_toast(ctx, tr("there-are-no-images-to-restore"));
+    pub(super) fn undo(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.undo_target() else {
+            self.show_toast(
+                ctx,
+                tr(if self.file_job.is_some() {
+                    "a-file-operation-is-still-in-progress"
+                } else {
+                    "there-are-no-images-to-restore"
+                }),
+            );
             return;
         };
-        let backup = self.trash_history.last().cloned();
+        let entries = match &self.undo_history[index] {
+            UndoEntry::Selection(paths) => {
+                self.checked = self
+                    .files
+                    .iter()
+                    .filter(|path| paths.contains(*path))
+                    .cloned()
+                    .collect();
+                self.undo_history.remove(index);
+                self.check_navigation = None;
+                self.release_held_input();
+                self.show_action_toast("check", ctx);
+                return;
+            }
+            UndoEntry::Trash(entries) => entries.clone(),
+            UndoEntry::Pending(_) => unreachable!(),
+        };
         #[cfg(all(target_os = "macos", not(test)))]
         let Some(scopes) = self.authorize_file_folders(
             &entries
@@ -429,13 +546,17 @@ impl Viewer {
         ) else {
             return;
         };
-        match self.spawn_file_job(ctx, "restore-images", backup, move || {
+        match self.spawn_file_job(ctx, "restore-images", move || {
             #[cfg(all(target_os = "macos", not(test)))]
             let _scopes = scopes;
             FileResult::Restored(crate::platform::trash::restore_batch(entries))
         }) {
             Ok(()) => {
-                self.trash_history.pop();
+                let UndoEntry::Trash(entries) = self.undo_history.remove(index) else {
+                    unreachable!()
+                };
+                self.undo_history
+                    .insert(index, UndoEntry::Pending(Some(entries)));
                 if !REMOVES_FROM_LIST {
                     self.show_toast(ctx, tr("restoring-images-from-trash-dialog"));
                 }
@@ -446,6 +567,7 @@ impl Viewer {
 
     pub(super) fn poll_file_job(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.file_job else { return };
+        let same_folder = job.folder == self.folder;
         let result = match job.receiver.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => {
@@ -453,9 +575,8 @@ impl Viewer {
                 return;
             }
             Err(TryRecvError::Disconnected) => {
-                if let Some(entries) = self.file_job.take().and_then(|job| job.undo_backup) {
-                    self.trash_history.push(entries);
-                }
+                self.file_job = None;
+                self.finish_pending_undo(None);
                 self.close_after_file_job = false;
                 self.closing_all = false;
                 self.last_error = tr("the-file-operation-could-not-be-completed").into();
@@ -464,7 +585,7 @@ impl Viewer {
                 }
                 if let Some(dialog) = &mut self.rename_dialog {
                     dialog.error.clone_from(&self.last_error);
-                    dialog.failed = true;
+                    dialog.finish(None);
                 }
                 self.show_toast(ctx, self.last_error.clone());
                 return;
@@ -472,22 +593,50 @@ impl Viewer {
         };
         self.file_job = None;
         let (failed, message) = match result {
+            #[cfg(target_os = "ios")]
+            FileResult::Originals(results) => {
+                let mut removed = Vec::new();
+                let mut issue = None;
+                for (path, status) in results {
+                    if status == 0 {
+                        removed.push(path);
+                    } else {
+                        issue = Some(match status {
+                            1 => "convert-cancelled",
+                            2 => "photo-delete-access",
+                            _ => "original-delete-unavailable",
+                        });
+                    }
+                }
+                if same_folder && !removed.is_empty() {
+                    let deleted: HashSet<_> = removed.iter().collect();
+                    let files = self
+                        .files
+                        .iter()
+                        .filter(|p| !deleted.contains(p))
+                        .cloned()
+                        .collect();
+                    self.refresh_folder(files, &removed);
+                }
+                (Vec::new(), issue.unwrap_or("images-moved-to-trash"))
+            }
+            #[cfg(any(not(target_os = "ios"), test))]
             FileResult::Trashed(result) => {
                 let removed: HashSet<_> = result
                     .trashed
                     .iter()
                     .map(|entry| entry.original_path.clone())
                     .collect();
-                let files = self
-                    .files
-                    .iter()
-                    .filter(|p| !removed.contains(*p))
-                    .cloned()
-                    .collect();
-                self.refresh_folder(files, &removed.into_iter().collect::<Vec<_>>());
-                if !result.trashed.is_empty() {
-                    self.trash_history.push(result.trashed);
+                if same_folder {
+                    let files = self
+                        .files
+                        .iter()
+                        .filter(|p| !removed.contains(*p))
+                        .cloned()
+                        .collect();
+                    self.refresh_folder(files, &removed.into_iter().collect::<Vec<_>>());
                 }
+                self.finish_pending_undo(Some(result.trashed));
                 (
                     result.failed,
                     if REMOVES_FROM_LIST {
@@ -530,37 +679,35 @@ impl Viewer {
                     .iter()
                     .map(|error| (error.path.clone(), error.display()))
                     .collect();
-                if failed.is_empty() {
-                    self.rename_dialog = None;
-                    ctx.memory_mut(|memory| {
-                        if let Some(id) = memory.focused() {
-                            memory.surrender_focus(id);
-                        }
-                    });
-                } else if let Some(dialog) = &mut self.rename_dialog {
-                    dialog.error = result
-                        .errors
-                        .iter()
-                        .map(|error| error.display())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    // Reopen from the refreshed list after any execution failure.
-                    dialog.failed = true;
+                if let Some(dialog) = &mut self.rename_dialog {
+                    dialog.finish(Some(&result));
                 }
                 (failed, "rename-complete")
             }
             FileResult::Restored(result) => {
-                let mut files = self.files.clone();
-                for path in &result.restored {
-                    if path.parent() == self.folder.as_deref() && !files.contains(path) {
-                        files.push(path.clone());
+                let restored: HashSet<_> = result
+                    .restored
+                    .iter()
+                    .filter(|p| p.parent() == self.folder.as_deref())
+                    .cloned()
+                    .collect();
+                if !restored.is_empty() {
+                    // Restored checks must be usable, even if random mode was
+                    // enabled while the worker was restoring the files.
+                    if self.random {
+                        self.toggle_random();
                     }
+                    let mut files: Vec<_> = self
+                        .files
+                        .iter()
+                        .filter(|p| !restored.contains(*p))
+                        .cloned()
+                        .collect();
+                    files.extend(restored.iter().cloned());
+                    self.checked = restored;
+                    self.refresh_folder(files, &result.restored);
                 }
-                files.sort_by(|a, b| media::compare_file_names(a, b));
-                self.refresh_folder(files, &result.restored);
-                if !result.remaining.is_empty() {
-                    self.trash_history.push(result.remaining);
-                }
+                self.finish_pending_undo(Some(result.remaining));
                 (
                     result.failed,
                     if REMOVES_FROM_LIST {
@@ -573,7 +720,7 @@ impl Viewer {
         };
         // Retire stale watcher snapshots taken before the operation completed.
         // Preserve the current checks/focus rather than reopening the folder.
-        if let Some(folder) = &self.folder {
+        if same_folder && let Some(folder) = &self.folder {
             self.listing = Some(self.media.request_folder(folder.clone()));
             self.folder_watch = self.listing;
         }
@@ -611,7 +758,7 @@ mod tests {
                 let (sender, receiver) = std::sync::mpsc::channel();
                 app.file_job = Some(FileJob {
                     receiver,
-                    undo_backup: None,
+                    folder: app.folder.clone(),
                 });
                 let mut result = TrashBatchResult::default();
                 if fail {
@@ -685,7 +832,7 @@ mod tests {
             let (sender, receiver) = std::sync::mpsc::channel();
             app.file_job = Some(FileJob {
                 receiver,
-                undo_backup: None,
+                folder: app.folder.clone(),
             });
             let output = ctx.run_pass(egui::RawInput::default(), |ctx| {
                 app.request_graceful_close(ctx)
@@ -725,6 +872,63 @@ mod tests {
         );
         viewer.files = vec!["1.png".into(), "2.png".into(), "3.png".into()];
         (viewer, ctx)
+    }
+
+    #[test]
+    fn restore_selects_only_local_successes_and_preserves_later_undo_entries() {
+        let (mut app, ctx) = viewer();
+        let folder = PathBuf::from("album");
+        app.folder = Some(folder.clone());
+        app.files = app.files.iter().map(|path| folder.join(path)).collect();
+        let before: HashSet<_> = app.files[..2].iter().cloned().collect();
+        app.checked = before.clone();
+        let (sender, receiver) = mpsc::channel();
+        app.undo_history.push(UndoEntry::Pending(None));
+        app.file_job = Some(FileJob {
+            receiver,
+            folder: app.folder.clone(),
+        });
+        app.run("clear-selection", &ctx);
+        app.checked.insert(app.files[2].clone());
+        let restored = folder.join("4.png");
+        sender
+            .send(FileResult::Restored(RestoreBatchResult {
+                restored: vec![restored.clone(), PathBuf::from("other/5.png")],
+                failed: vec![(folder.join("5.png"), "occupied".into())],
+                ..Default::default()
+            }))
+            .unwrap();
+        app.poll_file_job(&ctx);
+        assert_eq!(app.checked, HashSet::from([restored]));
+        assert_eq!(app.files.len(), 4);
+        app.run("undo-trash", &ctx);
+        assert_eq!(app.checked, before);
+        assert!(app.undo_history.is_empty());
+    }
+
+    #[test]
+    fn restore_from_a_replaced_import_keeps_new_checks_and_listing() {
+        let (mut app, ctx) = viewer();
+        app.folder = Some("new-import".into());
+        app.files = vec!["new-import/page.png".into()];
+        let selected = HashSet::from([app.files[0].clone()]);
+        app.checked = selected.clone();
+        app.listing = Some(23);
+        let (sender, receiver) = mpsc::channel();
+        app.file_job = Some(FileJob {
+            receiver,
+            folder: Some("old-import".into()),
+        });
+        sender
+            .send(FileResult::Restored(RestoreBatchResult {
+                restored: vec!["old-import/page.png".into()],
+                ..Default::default()
+            }))
+            .unwrap();
+        app.poll_file_job(&ctx);
+        assert_eq!(app.checked, selected);
+        assert_eq!(app.listing, Some(23));
+        assert!(app.undo_history.is_empty());
     }
 
     #[test]

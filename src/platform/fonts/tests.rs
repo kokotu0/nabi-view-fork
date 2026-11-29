@@ -1,9 +1,25 @@
 use super::*;
 use egui::text::CharIndex;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn korean_ui_uses_system_glyphs_on_the_first_pass() {
+    crate::i18n::set_language(crate::i18n::Language::Korean);
+    let ctx = egui::Context::default();
+    install(&ctx);
+    let _ = ctx.run_pass(Default::default(), |ctx| {
+        for font in [
+            egui::FontId::proportional(16.),
+            egui::FontId::monospace(16.),
+        ] {
+            assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, "최근 항목 열기 설정")));
+        }
+    });
+}
+
 #[test]
 fn multilingual_layout_keeps_logical_text_and_shapes_clusters() {
-    let fonts = system_fonts(None);
+    let fonts = SystemFonts::get().definitions(None);
     let ctx = egui::Context::default();
     ctx.set_fonts(fonts);
     let mut previews = Vec::new();
@@ -123,7 +139,7 @@ fn multilingual_layout_keeps_logical_text_and_shapes_clusters() {
 #[ignore = "Requires system fonts for all supported scripts; run on the native desktop for font coverage QA"]
 fn installed_fonts_cover_every_translated_ui_character() {
     let ctx = egui::Context::default();
-    ctx.set_fonts(system_fonts(None));
+    ctx.set_fonts(SystemFonts::get().definitions(None));
     let keys: std::collections::BTreeMap<String, String> = serde_json::from_str(include_str!(
         concat!(env!("CARGO_MANIFEST_DIR"), "/locales/en.json")
     ))
@@ -220,7 +236,7 @@ fn ui_language_puts_its_han_font_first() {
 #[test]
 fn bidi_positions_preserve_numbers_and_shaped_cluster_boundaries() {
     let ctx = egui::Context::default();
-    ctx.set_fonts(system_fonts(None));
+    ctx.set_fonts(SystemFonts::get().definitions(None));
     let _ = ctx.run_pass(Default::default(), |ctx| {
         let font_id = egui::FontId::proportional(20.);
         let text = "abc אבג 123";

@@ -88,13 +88,13 @@ fn an_archive_opens_like_a_folder_but_refuses_moving_deleting_and_restoring() {
     let before = std::fs::read(&archive).unwrap();
     let mut window = TestWindow::open(Some(archive.clone()));
     window.reveal_controls();
-    window.wait_for("1 / 3");
+    window.wait_for("(1/3)");
     let blocked = tr("not-available-in-archives");
     for key in [Key::M, Key::Delete] {
         window.draw(Some(key));
         let text = window.draw(None).0;
         assert!(text.contains(blocked), "{key:?}: {text}");
-        assert!(!text.contains(tr("move-images")) || text.contains("1 / 3"));
+        assert!(!text.contains(tr("move-images")) || text.contains("(1/3)"));
         // Another page clears the toast before the next command.
         window.draw(Some(Key::ArrowRight));
         window.draw(Some(Key::ArrowLeft));
@@ -116,11 +116,11 @@ fn an_archive_opens_like_a_folder_but_refuses_moving_deleting_and_restoring() {
     );
 
     // Pages follow their path inside the archive, and nothing was changed.
-    window.wait_for("1 / 3");
+    window.wait_for("(1/3)");
     window.draw(Some(Key::ArrowRight));
-    window.wait_for("2 / 3");
+    window.wait_for("(2/3)");
     window.draw(Some(Key::ArrowRight));
-    window.wait_for("3 / 3");
+    window.wait_for("(3/3)");
     assert_eq!(std::fs::read(&archive).unwrap(), before);
 }
 
@@ -143,7 +143,7 @@ fn an_encrypted_archive_asks_for_its_password_until_it_is_right() {
         window.draw_events(vec![Event::Text("열쇠".into())], egui::Modifiers::NONE);
         window.draw(Some(Key::Enter));
         window.reveal_controls();
-        window.wait_for("1 / 3");
+        window.wait_for("(1/3)");
         let text = window.draw(None).0;
         assert!(
             !text.contains(tr("archive-password")),
@@ -176,9 +176,9 @@ fn archives_are_remembered_and_bookmarked_at_their_page() {
     let saved_page = archive.join("ch1").join("2.png");
     let mut window = TestWindow::open(Some(archive.clone()));
     window.reveal_controls();
-    window.wait_for("1 / 3");
+    window.wait_for("(1/3)");
     window.draw(Some(Key::ArrowRight));
-    window.wait_for("2 / 3");
+    window.wait_for("(2/3)");
     window.draw(Some(Key::B));
     window.draw(None);
     window.draw(Some(Key::Enter));
@@ -207,7 +207,7 @@ fn archives_are_remembered_and_bookmarked_at_their_page() {
     // The saved page opens the archive there.
     let mut reopened = TestWindow::open(Some(saved_page));
     reopened.reveal_controls();
-    reopened.wait_for("2 / 3");
+    reopened.wait_for("(2/3)");
 
     // Deleting the archive removes its saved page from both lists.
     drop(reopened);

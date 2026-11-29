@@ -97,7 +97,7 @@ fn reopening_library_reuses_texture_in_first_frame_and_rechecks_image_key() {
             // close control still returns to the retained viewer.
             app.library.open = false;
         } else {
-            app.run("recent", &ctx);
+            app.run("open", &ctx);
         }
         for _ in 0..3 {
             draw(&mut app, &ctx, &mut time);
@@ -106,7 +106,7 @@ fn reopening_library_reuses_texture_in_first_frame_and_rechecks_image_key() {
         assert!(app.library.thumbnails.worker.is_none());
         assert_eq!(app.library.thumbnails.textures[&original_key].0.id(), first);
 
-        app.run("recent", &ctx);
+        app.run("open", &ctx);
         let reopened = draw(&mut app, &ctx, &mut time);
         assert_eq!(painted_thumbnail(&reopened, &ctx), Some(first));
         assert!(
@@ -122,7 +122,7 @@ fn reopening_library_reuses_texture_in_first_frame_and_rechecks_image_key() {
         if mobile {
             app.library.open = false;
         } else {
-            app.run("recent", &ctx);
+            app.run("open", &ctx);
         }
         draw(&mut app, &ctx, &mut time);
         // Different dimensions guarantee a changed file size and thumbnail key,
@@ -132,7 +132,7 @@ fn reopening_library_reuses_texture_in_first_frame_and_rechecks_image_key() {
             .unwrap();
         let changed_key = library::thumbnail_key(&image).unwrap();
         assert_ne!(original_key, changed_key);
-        app.run("recent", &ctx);
+        app.run("open", &ctx);
         // The old representative may remain in the row while the changed image
         // is read. It must neither occupy the new key nor prevent its request.
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -172,6 +172,189 @@ fn ready_worker(count: usize, edge: usize) -> Worker {
     ready_worker_for((0..count).map(|index| format!("ready-{index:03}")), edge)
 }
 
+#[test]
+fn unreadable_first_mobile_image_uses_ready_strip_then_earlier_cached_page() {
+    crate::ui::mobile::set_preview(true);
+    let _preview = Preview;
+    let (_root, mut app, ctx, saved) = window();
+    let folder = saved.parent().unwrap();
+    let first = folder.join("01.png");
+    let second = folder.join("02.png");
+    std::fs::write(&first, b"corrupt image").unwrap();
+    image::RgbImage::from_pixel(3, 2, image::Rgb([40, 180, 30]))
+        .save(&second)
+        .unwrap();
+    let key = library::thumbnail_key(&second).unwrap();
+    library::create_thumbnail(
+        &second,
+        &app.store.as_ref().unwrap().thumbnail_dir(),
+        &key,
+        || 64 << 20,
+    )
+    .unwrap();
+    app.folder = Some(folder.to_owned());
+    let strip = ctx.load_texture(
+        "later strip",
+        egui::ColorImage::filled([5, 4], Color32::BLUE),
+        egui::TextureOptions::LINEAR,
+    );
+    app.thumbs.insert(saved.clone(), strip.clone());
+    app.reload_library();
+    assert_eq!(
+        app.library.thumbnail(&app.library.items[0]).unwrap().id(),
+        strip.id()
+    );
+    app.request_thumbnails(&ctx, &[0]);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !app.library.thumbnails.textures.contains_key(&key) {
+        assert!(
+            Instant::now() < deadline,
+            "earlier cached thumbnail not recovered"
+        );
+        app.poll_library_thumbnails(&ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let row = &app.library.items[0];
+    assert_eq!(app.library.thumbnail(row).unwrap().size(), [3, 2]);
+    assert_eq!(row.entry.image.as_ref(), Some(&saved));
+    assert_eq!(row.entry.thumbnail.as_deref(), Some(key.as_str()));
+    assert!(
+        !app.library
+            .thumbnails
+            .textures
+            .contains_key(&library::thumbnail_key(&first).unwrap())
+    );
+}
+
+#[test]
+fn mobile_document_cover_uses_first_thumbnail_and_keeps_saved_page_after_import_closes() {
+    use crate::core::documents::{ImportBatch, ProviderCache};
+    use std::sync::Arc;
+    crate::ui::mobile::set_preview(true);
+    let _preview = Preview;
+    let (root, mut app, ctx, _) = window();
+    let mut batch = ImportBatch::new_folder(root.path()).unwrap();
+    batch.add("09.png", &b"saved"[..]).unwrap();
+    let small =
+        ProviderCache::without_identity(Arc::new(|| true)).with_thumbnail(Arc::new(|_, _| {
+            Ok(egui::ColorImage::filled([3, 2], Color32::GREEN))
+        }));
+    batch
+        .add_deferred_with_cache(
+            "01.png",
+            56,
+            None,
+            Some(small),
+            Arc::new(|_, _, _| panic!("a native thumbnail must not request the original")),
+        )
+        .unwrap();
+    batch
+        .set_source(
+            &root.path().join("document-sources"),
+            "cover-documents",
+            "Album",
+        )
+        .unwrap();
+    batch.commit_source().unwrap();
+    let folder = batch.source().unwrap().root.clone();
+    let first = folder.join("01.png");
+    let saved = folder.join("09.png");
+    let key = library::thumbnail_key(&first).unwrap();
+    let store = app.store.as_ref().unwrap();
+    store.record_folder(&folder, 10).unwrap();
+    store.remember_page(&saved).unwrap();
+    store.add_bookmark(&saved, "Album").unwrap();
+    app.reload_library();
+    let rows: Vec<_> = app
+        .library
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| (item.entry.folder == folder).then_some(i))
+        .collect();
+    assert_eq!(rows.len(), 2);
+    for &row in &rows {
+        assert_eq!(app.library.items[row].entry.image.as_ref(), Some(&saved));
+        assert_eq!(app.library.items[row].shown(), Some(key.as_str()));
+    }
+    app.request_thumbnails(&ctx, &rows);
+    assert_eq!(app.library.thumbnails.worker.as_ref().unwrap().pending, 1);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !app.library.thumbnails.textures.contains_key(&key) {
+        assert!(Instant::now() < deadline, "first-page cover was not ready");
+        app.poll_library_thumbnails(&ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.library.thumbnails.textures[&key].0.size(), [3, 2]);
+    for &row in &rows {
+        assert_eq!(
+            app.library.items[row].entry.thumbnail.as_deref(),
+            Some(key.as_str())
+        );
+    }
+    drop(batch);
+    app.library.clear_thumbnails();
+    app.reload_library();
+    assert!(library::thumbnail_key(&first).is_none());
+    for &row in &rows {
+        let item = &app.library.items[row];
+        assert_eq!(item.entry.image.as_ref(), Some(&saved));
+        assert_eq!(item.job().unwrap().fallback.as_deref(), Some(key.as_str()));
+    }
+    app.request_thumbnails(&ctx, &rows);
+    while !app.library.thumbnails.textures.contains_key(&key) {
+        assert!(
+            Instant::now() < deadline,
+            "offline cover was not loaded from disk"
+        );
+        app.poll_library_thumbnails(&ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn mobile_markerless_pin_discards_cached_and_pending_collection_covers_on_refresh() {
+    crate::ui::mobile::set_preview(true);
+    let _preview = Preview;
+    let (root, mut app, ctx, _) = window();
+    let folder = root.path().join("document-sources/nabi-ios-library");
+    app.library.items.clear();
+    app.library.pin_bookmark(folder.clone());
+    let item = &mut app.library.items[0];
+    item.entry.thumbnail = Some("old-grant".into());
+    let job = item.job().unwrap();
+    assert!(matches!(job.source, Some((Cover::Collection(ref id), _)) if id == "nabi-ios-library"));
+    assert!(job.fallback.is_none() && item.entry.image.is_none() && !folder.exists());
+    let pixels = egui::ColorImage::filled([4, 2], Color32::RED);
+    let old = ctx.load_texture("old grant", pixels.clone(), egui::TextureOptions::LINEAR);
+    app.library
+        .thumbnails
+        .textures
+        .insert(job.shown.clone(), (old, 0));
+    let (outbox, done) = mpsc::channel();
+    outbox
+        .send(Done {
+            shown: job.shown.clone(),
+            collection: true,
+            owner: job.owner,
+            result: Ok(Thumbnail {
+                pixels,
+                written: None,
+                fallback: None,
+            }),
+        })
+        .unwrap();
+    app.library.thumbnails.worker = Some(Worker {
+        done,
+        ..ready_worker(0, 1)
+    });
+    app.library.refresh_collection_covers();
+    app.poll_library_thumbnails(&ctx);
+    assert_ne!(app.library.items[0].shown(), Some(job.shown.as_str()));
+    assert!(!app.library.thumbnails.textures.contains_key(&job.shown));
+    assert!(app.library.thumbnail(&app.library.items[0]).is_none());
+}
+
 fn ready_worker_for(keys: impl IntoIterator<Item = String>, edge: usize) -> Worker {
     let (jobs, _inbox) = mpsc::channel();
     let (outbox, done) = mpsc::channel();
@@ -180,6 +363,7 @@ fn ready_worker_for(keys: impl IntoIterator<Item = String>, edge: usize) -> Work
         outbox
             .send(Done {
                 shown,
+                collection: false,
                 owner: (Kind::Bookmark, PathBuf::from("test")),
                 result: Ok(Thumbnail {
                     pixels: egui::ColorImage::filled([edge, edge], Color32::WHITE),
@@ -229,7 +413,7 @@ fn library_pressure_and_explicit_clear_drop_retained_and_queued_pixels() {
     let (_root, mut app, ctx, _image) = window();
     let mut time = 0.;
     let _ = wait_thumbnail(&mut app, &ctx, &mut time);
-    app.run("recent", &ctx);
+    app.run("open", &ctx);
     draw(&mut app, &ctx, &mut time);
     assert!(app.cache_bytes() > 0);
 
@@ -242,7 +426,7 @@ fn library_pressure_and_explicit_clear_drop_retained_and_queued_pixels() {
     assert_eq!(app.cache_bytes(), 0);
     assert!(app.library.thumbnails.worker.is_none());
     app.poll_library_thumbnails(&ctx);
-    app.run("recent", &ctx);
+    app.run("open", &ctx);
     draw(&mut app, &ctx, &mut time);
     assert!(app.library.thumbnails.worker.is_none());
     assert!(app.library.thumbnails.textures.is_empty());
@@ -428,8 +612,8 @@ fn new_visible_rows_reclaim_offscreen_thumbnails_then_neighbor_images() {
         let mut visible_entry = app.library.items[0].entry.clone();
         visible_entry.name = Some("Already visible".into());
         app.library.items.push(Item {
-            entry: visible_entry,
             key: Some(shown_key.into()),
+            ..Item::new(visible_entry)
         });
         if !neighbors {
             app.library.dialog = Some(BookmarkDialog {

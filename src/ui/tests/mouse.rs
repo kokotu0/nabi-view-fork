@@ -14,7 +14,7 @@ fn english(mouse: MouseSettings) -> Settings {
 fn viewer(mouse: MouseSettings) -> TestWindow {
     let mut window = TestWindow::sample_with_settings(&english(mouse));
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::H));
     window.pointer(540., 380.);
     window.time += 0.1;
@@ -95,7 +95,7 @@ const CTRL: egui::Modifiers = egui::Modifiers {
 fn mouse_section_sits_above_shortcuts_and_saves_each_gesture() {
     let mut window = TestWindow::sample_with_settings(&english(MouseSettings::default()));
     window.reveal_controls();
-    window.click(window.titlebar_icon("settings").rect.center());
+    window.open_settings();
     for _ in 0..3 {
         window.draw(None);
     }
@@ -126,7 +126,7 @@ fn mouse_section_sits_above_shortcuts_and_saves_each_gesture() {
         tr("zoom").into(),
         tr("no-action").into(),
         tr("open-menu").into(),
-        tr("recent-and-bookmarks").into(),
+        tr("open").into(),
         tr("toggle-full-screen").into(),
         tr("previous-page-or-spread").into(),
         tr("next-page-or-spread").into(),
@@ -137,7 +137,7 @@ fn mouse_section_sits_above_shortcuts_and_saves_each_gesture() {
 
     choose_shortcut_action(&mut window, tr("move-image"), tr("move-window"));
     assert_eq!(saved_viewer_settings(&window).mouse.drag, "window");
-    choose_shortcut_action(&mut window, tr("recent-and-bookmarks"), tr("no-action"));
+    choose_shortcut_action(&mut window, tr("open"), tr("no-action"));
     assert_eq!(saved_viewer_settings(&window).mouse.right_click, "none");
 
     window.click(window.label_position(tr("restore-default")));
@@ -152,12 +152,8 @@ fn phones_have_no_mouse_section() {
     let _phone = PhonePreview::enter();
     let mut window = TestWindow::sample_with_settings(&english(MouseSettings::default()));
     window.screen_size = egui::vec2(390., 844.);
-    window.wait_for("1 / 5");
-    let settings = window
-        .ctx
-        .read_response(egui::Id::unique(("titlebar", "settings")))
-        .unwrap();
-    window.click(settings.rect.center());
+    window.wait_for("(1/5)");
+    window.open_settings();
     window.draw(None);
     // Open the category list.
     window.click(window.label_position(tr("general")));
@@ -184,11 +180,11 @@ fn wheel_follows_its_assigned_action_and_direction() {
     let before = window.photo_rects().1;
     // Reversed: wheel down zooms in instead of turning to the next page.
     wheel(&mut window, -1., egui::Modifiers::NONE);
-    assert!(window.draw(None).0.contains("1 / 5"));
+    assert!(window.draw(None).0.contains("(1/5)"));
     assert!(window.photo_rects().1.width() > before.width());
     // Reversed: Ctrl + wheel up turns to the next page.
     wheel(&mut window, 1., CTRL);
-    assert!(window.draw(None).0.contains("2 / 5"));
+    assert!(window.draw(None).0.contains("(2/5)"));
 
     let mut window = viewer(MouseSettings {
         wheel: "none".into(),
@@ -196,7 +192,7 @@ fn wheel_follows_its_assigned_action_and_direction() {
     });
     let before = window.photo_rects();
     wheel(&mut window, -1., egui::Modifiers::NONE);
-    assert!(window.draw(None).0.contains("1 / 5"));
+    assert!(window.draw(None).0.contains("(1/5)"));
     assert_eq!(window.photo_rects(), before);
 }
 
@@ -233,10 +229,10 @@ fn default_gestures_zoom_and_pan_and_ignore_the_modifier() {
     let mut window = viewer(MouseSettings::default());
     let before = window.photo_rects();
     wheel(&mut window, 1., CTRL);
-    assert!(window.draw(None).0.contains("1 / 5"));
+    assert!(window.draw(None).0.contains("(1/5)"));
     assert_eq!(window.photo_rects(), before, "Modified wheel did something");
     wheel(&mut window, 1., egui::Modifiers::NONE);
-    assert!(window.draw(None).0.contains("1 / 5"));
+    assert!(window.draw(None).0.contains("(1/5)"));
     assert!(window.photo_rects().1.width() > before.1.width());
 
     let mut window = TestWindow::sample_with_settings(&english(MouseSettings::default()));
@@ -409,9 +405,9 @@ fn default_buttons_open_menu_and_library_and_turn_pages() {
     let mut window = viewer(MouseSettings::default());
     let center = egui::pos2(540., 380.);
     press(&mut window, center, egui::PointerButton::Extra2, 1);
-    assert!(window.draw(None).0.contains("2 / 5"));
+    assert!(window.draw(None).0.contains("(2/5)"));
     press(&mut window, center, egui::PointerButton::Extra1, 1);
-    assert!(window.draw(None).0.contains("1 / 5"));
+    assert!(window.draw(None).0.contains("(1/5)"));
 
     press(&mut window, center, egui::PointerButton::Secondary, 1);
     assert!(
@@ -450,7 +446,7 @@ fn clicks_run_any_assigned_command_or_nothing() {
     press(&mut window, center, egui::PointerButton::Middle, 1);
     assert!(!library_open(&mut window));
     press(&mut window, center, egui::PointerButton::Extra1, 1);
-    assert!(window.draw(None).0.contains("5 / 5"));
+    assert!(window.draw(None).0.contains("(5/5)"));
     assert!(fullscreen(&press(
         &mut window,
         center,

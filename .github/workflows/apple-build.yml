@@ -24,7 +24,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib, plistlib
-          app = pathlib.Path('target/store/ios/NabiView.xcarchive/Products/Applications/NABI VIEW.app')
+          app = pathlib.Path('target/store/ios/NabiView.xcarchive/Products/Applications/NABI View.app')
           info = plistlib.loads((app / 'Info.plist').read_bytes())
           assert set(info['UIDeviceFamily']) == {1, 2}, 'Archive must support iPhone and iPad'
           assert len(set(info['UISupportedInterfaceOrientations~ipad'])) == 4, 'iPad needs all four orientations'
@@ -52,7 +52,7 @@ jobs:
       - name: Package Universal sandbox candidate
         run: sh build/macos-store.sh --target universal
       - name: Zip sandbox candidate
-        run: ditto -c -k --keepParent 'target/store/macos/universal/NABI VIEW.app' target/store/macos/universal/NabiView-sandbox.zip
+        run: ditto -c -k --keepParent 'target/store/macos/universal/NABI View.app' target/store/macos/universal/NabiView-sandbox.zip
       - uses: actions/upload-artifact@v4
         with:
           name: nabi-view-macos-sandbox-candidate

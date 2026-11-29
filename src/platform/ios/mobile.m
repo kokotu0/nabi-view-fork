@@ -21,11 +21,14 @@ extern void nabi_mobile_settings_import(int fd);
 extern void nabi_mobile_export_result(bool saved);
 extern bool nabi_mobile_import_file(int fd, const char *name);
 extern bool nabi_mobile_import_deferred(const char *name, const char *token, uint64_t bytes, double modified,
-                                        int resource_type, double content_modified);
+                                        int resource_type, double content_modified, const char *deleteToken);
 extern void nabi_mobile_import_error(const char *message);
 extern void nabi_mobile_import_finish(void);
 extern void nabi_mobile_import_source(const char *id, const char *name);
 extern void nabi_mobile_window_mode_changed(int state);
+extern void nabi_ios_toolbar_action(const char *command);
+extern void nabi_ios_toolbar_environment_changed(void);
+extern void nabi_mobile_reserved_regions_changed(const float *bounds, size_t count);
 extern void nabi_mobile_access_changed(void);
 extern void nabi_mobile_access_resumed(void);
 extern void nabi_mobile_access_action_result(int action, bool success);
@@ -68,7 +71,17 @@ bool nabi_mobile_memory(uint64_t *total, uint64_t *available) {
         if (host && host_page_size(host, &page) == KERN_SUCCESS &&
             host_statistics(host, HOST_VM_INFO, (host_info_t)&vm, &vm_count) == KERN_SUCCESS) {
             uint64_t free_pages = (uint64_t)vm.free_count + vm.inactive_count;
-            if (page && free_pages <= UINT64_MAX / page) *available = MIN(*available, free_pages * page);
+            if (page && free_pages <= UINT64_MAX / page) {
+#if TARGET_OS_SIMULATOR
+                // Simulator can report zero for an unavailable jetsam limit.
+                // In that case use the Mac's measured memory, as on desktop.
+                if (!headroom) {
+                    *total = physical;
+                    *available = physical;
+                }
+#endif
+                *available = MIN(*available, free_pages * page);
+            }
         }
         if (host) mach_port_deallocate(mach_task_self(), host);
         return *total > 0;
@@ -147,11 +160,23 @@ static int nabi_detect_window_mode(UIWindow *window) {
     return fillsDisplay ? 0 : 1;
 }
 
+// A full-screen Duo inner display uses regular/regular traits in either
+// orientation. The cover display has a compact axis, including in tent pose.
+static BOOL nabi_has_hinge;
+static int nabi_orientation_policy(UIWindow *window) {
+    int mode = nabi_detect_window_mode(window);
+    UITraitCollection *traits = window.traitCollection;
+    if (mode == 0 && nabi_has_hinge && traits.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+        traits.horizontalSizeClass == UIUserInterfaceSizeClassRegular &&
+        traits.verticalSizeClass == UIUserInterfaceSizeClassRegular) return 2;
+    return mode;
+}
+
 static void nabi_publish_window_mode(UIWindow *window) {
-    int state = nabi_detect_window_mode(window);
+    int state = nabi_orientation_policy(window);
     if (state == nabi_window_mode) return;
     nabi_window_mode = state;
-    if (state == 1 && nabi_orientations != UIInterfaceOrientationMaskAll) {
+    if (state > 0 && nabi_orientations != UIInterfaceOrientationMaskAll) {
         // Release a previous lock immediately; Rust retains the user's choice.
         nabi_orientations = UIInterfaceOrientationMaskAll;
         if (window.rootViewController) nabi_apply_orientation(window.rootViewController, window, 0);
@@ -169,6 +194,27 @@ static char nabi_geometry_observation;
 @end
 
 @implementation NabiWindowModeObserver
+- (void)updateConstraints {
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
+    if (@available(iOS 27.1, *)) {
+        // UIKit tracks these reads during updateConstraints and invalidates
+        // this view when a fold or an occluding region changes in place.
+        NSMutableData *bounds = [NSMutableData data];
+        CGFloat scale = self.traitCollection.displayScale;
+        for (UIViewReservedRegionKind *kind in @[UIViewReservedRegionKind.divisionRegionKind,
+                                                  UIViewReservedRegionKind.occlusionRegionKind]) {
+            for (UIViewReservedRegion *region in [self reservedRegionsOfKind:kind]) {
+                CGRect rect = [self convertRect:region.frame toView:self.window];
+                float edges[] = {CGRectGetMinX(rect) * scale, CGRectGetMinY(rect) * scale,
+                                 CGRectGetMaxX(rect) * scale, CGRectGetMaxY(rect) * scale};
+                [bounds appendBytes:edges length:sizeof(edges)];
+            }
+        }
+        nabi_mobile_reserved_regions_changed(bounds.bytes, bounds.length / (4 * sizeof(float)));
+    }
+#endif
+    [super updateConstraints];
+}
 - (void)updateSceneObservation {
     if (@available(iOS 16.0, *)) {
         UIWindowScene *scene = self.window.windowScene;
@@ -181,6 +227,8 @@ static char nabi_geometry_observation;
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     [self updateSceneObservation];
+    if (self.window) [self setNeedsUpdateConstraints];
+    else nabi_mobile_reserved_regions_changed(NULL, 0);
     nabi_schedule_window_mode_refresh();
 }
 - (void)layoutSubviews {
@@ -220,6 +268,22 @@ static void nabi_track_window(UIWindow *window) {
         nabi_window_observer.isAccessibilityElement = NO;
         nabi_window_observer.accessibilityElementsHidden = YES;
         nabi_window_observer.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
+        if (@available(iOS 27.1, *)) {
+            [nabi_window_observer addInteraction:[[UIHingeInteraction alloc] initWithUpdateHandler:
+                ^(__unused UIHingeInteraction *interaction, UIHingeInteractionUpdate *update) {
+                    BOOL hasHinge = update.hinge != nil;
+                    if (nabi_has_hinge != hasHinge) {
+                        nabi_has_hinge = hasHinge;
+                        nabi_schedule_window_mode_refresh();
+                    }
+                }]];
+            [nabi_window_observer registerForTraitChanges:UITraitCollection.systemTraitsAffectingVerticalBarEdge
+                withHandler:^(__unused id<UITraitEnvironment> environment, __unused UITraitCollection *previous) {
+                    nabi_schedule_window_mode_refresh();
+                }];
+        }
+#endif
         for (NSNotificationName name in @[
             UIApplicationDidBecomeActiveNotification, UIWindowDidBecomeKeyNotification,
             UIScreenDidConnectNotification, UIScreenDidDisconnectNotification, UIScreenModeDidChangeNotification
@@ -240,6 +304,72 @@ static void nabi_track_window(UIWindow *window) {
     }
 }
 
+// Keep the winit drawing view as the content controller. UIKit only places
+// items in Duo's shared bar when a navigation container owns the toolbar.
+@interface NabiViewerNavigationController : UINavigationController
+@end
+@implementation NabiViewerNavigationController
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return nabi_orientations; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return nabi_immersive; }
+@end
+
+static __weak NabiViewerNavigationController *nabi_navigation;
+static BOOL nabi_vertical_toolbar;
+static void nabi_refresh_toolbar_host(UIWindow *window) {
+    BOOL vertical = NO;
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
+    if (@available(iOS 27.1, *)) {
+        UIViewController *root = window.rootViewController;
+        BOOL prefersVertical = window.traitCollection.verticalBarEdge != UIVerticalBarEdgeUnspecified;
+        if (prefersVertical && [root isKindOfClass:NSClassFromString(@"WinitUIViewController")]
+            && !root.presentedViewController) {
+            window.rootViewController = nil;
+            NabiViewerNavigationController *nav = [[NabiViewerNavigationController alloc] initWithRootViewController:root];
+            nav.navigationBarHidden = YES;
+            nav.toolbarHidden = YES;
+            window.rootViewController = nav;
+            nabi_navigation = nav;
+        }
+        vertical = prefersVertical && nabi_navigation && window.rootViewController == nabi_navigation;
+    }
+#endif
+    if (nabi_vertical_toolbar != vertical) {
+        nabi_vertical_toolbar = vertical;
+        if (!vertical) nabi_navigation.toolbarHidden = YES;
+        nabi_ios_toolbar_environment_changed();
+    }
+}
+
+bool nabi_ios_vertical_toolbar_available(void) { return nabi_vertical_toolbar; }
+
+void nabi_ios_set_toolbar_items(const unsigned char *bytes, size_t length) {
+    NabiViewerNavigationController *nav = nabi_navigation;
+    if (!nav) return;
+    NSArray *rows = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:length]
+                                                    options:0 error:NULL];
+    NSDictionary *symbols = @{
+        @"spread": @"rectangle.portrait", @"spread-ltr": @"book.pages",
+        @"spread-rtl": @"book.pages.fill", @"random": @"shuffle", @"slideshow": @"play.rectangle",
+        @"share": @"square.and.arrow.up", @"metadata": @"info.circle", @"reveal": @"folder",
+        @"clear-selection": @"xmark.circle", @"undo-trash": @"arrow.uturn.backward",
+        @"select-all": @"checkmark.circle", @"trash": @"trash", @"bookmark": @"bookmark"
+    };
+    NSMutableArray *items = [NSMutableArray arrayWithCapacity:rows.count];
+    for (NSDictionary *row in rows) {
+        NSString *command = row[@"id"];
+        UIImage *image = [UIImage systemImageNamed:symbols[row[@"icon"]]];
+        UIAction *action = [UIAction actionWithTitle:row[@"title"] image:image identifier:nil
+            handler:^(__unused UIAction *sender) { nabi_ios_toolbar_action(command.UTF8String); }];
+        UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithPrimaryAction:action];
+        item.enabled = [row[@"enabled"] boolValue];
+        item.selected = [row[@"active"] boolValue];
+        item.accessibilityIdentifier = command;
+        [items addObject:item];
+    }
+    nav.topViewController.toolbarItems = items;
+    nav.toolbarHidden = !nabi_vertical_toolbar || items.count == 0;
+}
+
 static void nabi_schedule_window_mode_refresh(void) {
     static BOOL pending;
     if (pending) return;
@@ -247,6 +377,7 @@ static void nabi_schedule_window_mode_refresh(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         pending = NO;
         UIWindow *window = nabi_window();
+        nabi_refresh_toolbar_host(window);
         nabi_track_window(window);
         nabi_publish_window_mode(window);
     });
@@ -275,7 +406,7 @@ static void nabi_apply_orientation(UIViewController *controller, UIWindow *windo
             [window.windowScene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
                 // A denied request does not turn a standalone window into a
                 // windowed one. Keep this separate from icon visibility.
-                NSLog(@"NABI VIEW: orientation request denied (%@:%ld)", error.domain, (long)error.code);
+                NSLog(@"NABI View: orientation request denied (%@:%ld)", error.domain, (long)error.code);
             }];
         }
     } else {
@@ -289,7 +420,7 @@ static UIViewController *nabi_controller(UIWindow *window, BOOL applyInitialOrie
     UIViewController *controller = window.rootViewController;
     if (!controller) return nil;
     Class cls = object_getClass(controller);
-    if (cls != installed) {
+    if (cls != installed && ![controller isKindOfClass:NabiViewerNavigationController.class]) {
         class_replaceMethod(cls, @selector(supportedInterfaceOrientations), (IMP)nabi_supported_orientations, "Q@:");
         class_replaceMethod(cls, @selector(prefersHomeIndicatorAutoHidden), (IMP)nabi_home_indicator_hidden, "B@:");
         installed = cls;
@@ -307,8 +438,8 @@ void nabi_mobile_set_orientation(int mode) {
         UIWindow *window = nabi_window();
         nabi_track_window(window);
         // The queued request may have preceded a resize or a scene move.
-        int windowMode = nabi_detect_window_mode(window);
-        int effectiveMode = windowMode == 1 ? 0 : mode;
+        int windowMode = nabi_orientation_policy(window);
+        int effectiveMode = windowMode == 0 ? mode : 0;
         UIWindowScene *scene = window.windowScene;
         if (scene != nabi_orientation_scene) {
             nabi_orientation_scene = scene;
@@ -393,7 +524,8 @@ void nabi_mobile_share_owned(const unsigned short *text, int length) { nabi_shar
 void nabi_mobile_safe_area(float *out) {
     UIWindow *window = nabi_window();
     nabi_controller(window, YES);
-    UIEdgeInsets insets = window.safeAreaInsets;
+    UIEdgeInsets insets = nabi_navigation && window.rootViewController == nabi_navigation
+        ? nabi_navigation.topViewController.view.safeAreaInsets : window.safeAreaInsets;
     CGFloat scale = window.screen.scale ?: 1.;
     out[0] = insets.top * scale; out[1] = insets.right * scale;
     out[2] = insets.bottom * scale; out[3] = insets.left * scale;
@@ -547,6 +679,20 @@ int nabi_mobile_read_source(const char *source, const char *item, int output, ui
     }
 }
 
+// Bind a Files picker item to the actual regular file observed during import.
+// A provider can replace a child at the same name while the viewer is open.
+static NSString *nabi_file_identity(NSURL *url) {
+    struct stat info;
+    if (lstat(url.fileSystemRepresentation, &info) != 0 || !S_ISREG(info.st_mode)) return nil;
+    return [NSString stringWithFormat:@"%d:%llu:%lld:%ld", info.st_dev,
+        (unsigned long long)info.st_ino, (long long)info.st_birthtimespec.tv_sec, info.st_birthtimespec.tv_nsec];
+}
+
+static NSString *nabi_file_delete_token(NSURL *url, NSString *locator) {
+    NSString *identity = nabi_file_identity(url);
+    return identity && locator.length ? [NSString stringWithFormat:@"%@/%@", identity, locator] : nil;
+}
+
 static void nabi_import_folder(NSURL *url, NSString *identifier) {
     BOOL access = [url startAccessingSecurityScopedResource];
     __block NSError *listError = nil;
@@ -574,7 +720,8 @@ static void nabi_import_folder(NSURL *url, NSString *identifier) {
             [item getResourceValue:&modified forKey:NSURLContentModificationDateKey error:nil];
             readable++;
             if (!nabi_mobile_import_deferred(item.lastPathComponent.UTF8String, item.lastPathComponent.UTF8String,
-                                            size.unsignedLongLongValue, modified.timeIntervalSince1970, 0, 0)) break;
+                                            size.unsignedLongLongValue, modified.timeIntervalSince1970, 0, 0,
+                                            nabi_file_delete_token(item, item.lastPathComponent).UTF8String)) break;
             continue;
         }
         // Rust consumes and closes the descriptor and skips unsupported files.
@@ -597,6 +744,8 @@ static void nabi_import_folder(NSURL *url, NSString *identifier) {
     nabi_mobile_import_finish();
 }
 
+extern bool nabi_import_bookmarked_file(int fd, const char *name, const char *bookmark);
+
 static void nabi_import_documents(NSArray<NSURL *> *urls, NSString *identifier) {
     BOOL ok = nabi_mobile_import_begin();
     nabi_report_source(identifier, urls.firstObject.lastPathComponent ?: @"Selected documents");
@@ -610,7 +759,12 @@ static void nabi_import_documents(NSArray<NSURL *> *urls, NSString *identifier) 
         __block int fileError = 0;
         [coordinator coordinateReadingItemAtURL:url options:0 error:&error byAccessor:^(NSURL *readURL) {
             int fd = open(readURL.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
-            if (fd >= 0) copied = nabi_mobile_import_file(fd, url.lastPathComponent.UTF8String);
+            if (fd >= 0) {
+                NSData *bookmark = [url bookmarkDataWithOptions:NSURLBookmarkCreationMinimalBookmark
+                    includingResourceValuesForKeys:nil relativeToURL:nil error:nil];
+                copied = nabi_import_bookmarked_file(fd, url.lastPathComponent.UTF8String,
+                    nabi_file_delete_token(readURL, [bookmark base64EncodedStringWithOptions:0]).UTF8String);
+            }
             else fileError = errno;
         }];
         if (access) [url stopAccessingSecurityScopedResource];
@@ -996,4 +1150,167 @@ void nabi_mobile_copy_text(const unsigned short *text, int length) {
     if (length < 0) return;
     NSString *value = [[NSString alloc] initWithCharacters:text length:(NSUInteger)length];
     dispatch_async(dispatch_get_main_queue(), ^{ UIPasteboard.generalPasteboard.string = value; });
+}
+
+extern void nabi_output_selection(const unsigned short *, size_t);
+
+static NSURL *nabi_output_source(NSString *identifier) {
+    if (!nabi_valid_source_id(identifier)) return nil;
+    NSDictionary *record = nabi_grants()[identifier];
+    if (![record[@"folder"] boolValue]) return nil;
+    NSData *bookmark = [record[@"bookmarks"] firstObject];
+    if (!bookmark) return nil;
+    return [NSURL URLByResolvingBookmarkData:bookmark options:NSURLBookmarkResolutionWithoutUI
+        relativeToURL:nil bookmarkDataIsStale:NULL error:NULL];
+}
+
+static BOOL nabi_contains_source(NSURL *folder, NSString *source) {
+    if (!source.length) return NO;
+    NSDictionary *record = nabi_grants()[source];
+    for (NSData *bookmark in record[@"bookmarks"]) {
+        NSURL *url = [NSURL URLByResolvingBookmarkData:bookmark options:NSURLBookmarkResolutionWithoutUI
+            relativeToURL:nil bookmarkDataIsStale:NULL error:nil];
+        NSURL *parent = [record[@"folder"] boolValue] ? url : url.URLByDeletingLastPathComponent;
+        if ([parent.URLByStandardizingPath.path isEqualToString:folder.URLByStandardizingPath.path]) return YES;
+    }
+    return NO;
+}
+
+static void nabi_output_directory(NSURL *folder, NSString *knownID, NSString *inputID) {
+    if (!folder) { nabi_output_selection(NULL, 0); return; }
+    BOOL access = [folder startAccessingSecurityScopedResource];
+    NSNumber *writable = nil;
+    [folder getResourceValue:&writable forKey:NSURLIsWritableKey error:NULL];
+    NSData *bookmark = [folder bookmarkDataWithOptions:NSURLBookmarkCreationMinimalBookmark
+        includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
+    NSArray *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder.path error:NULL];
+    if (access) [folder stopAccessingSecurityScopedResource];
+    if (!bookmark || !names || (writable && !writable.boolValue)) { nabi_output_selection(NULL, 0); return; }
+    NSString *sourceID = knownID ?: nabi_save_source(@[folder], YES, nil);
+    if (!sourceID) { nabi_output_selection(NULL, 0); return; }
+    NSDictionary *selection = @{@"id":sourceID, @"same_source":@(nabi_contains_source(folder, inputID)), @"token":[bookmark base64EncodedStringWithOptions:0],
+        @"label":folder.lastPathComponent, @"names":names};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:selection options:0 error:NULL];
+    NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    NSData *utf16 = [json dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+    nabi_output_selection(utf16.bytes, utf16.length / 2);
+}
+
+@interface NabiOutputPicker : NSObject <UIDocumentPickerDelegate>
+@property(nonatomic, copy) NSString *inputID;
+@end
+@implementation NabiOutputPicker
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker {
+    nabi_output_selection(NULL, 0);
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        nabi_output_directory(urls.firstObject, nil, self.inputID);
+    });
+}
+@end
+
+bool nabi_pick_output_folder(const unsigned char *source, size_t length, bool prompt) {
+    NSString *identifier = [[NSString alloc] initWithBytes:source length:length encoding:NSUTF8StringEncoding];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSURL *initial = nabi_output_source(identifier);
+        if (!prompt) { nabi_output_directory(initial, identifier, nil); return; }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            static NabiOutputPicker *delegate;
+            if (!delegate) delegate = [NabiOutputPicker new];
+            delegate.inputID = identifier;
+            UIViewController *presenter = nabi_presenter();
+            if (!presenter || presenter.presentedViewController) { nabi_output_selection(NULL, 0); return; }
+            UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+                initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+            picker.delegate = delegate;
+            if (initial) picker.directoryURL = initial;
+            [presenter presentViewController:picker animated:YES completion:nil];
+        });
+    });
+    return true;
+}
+int nabi_store_output_json(const unsigned short *text,int length) {
+    @autoreleasepool {
+        NSString *json=[[NSString alloc] initWithCharacters:text length:length];
+        NSArray *args=[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        if (args.count!=4) return -1;
+        NSData *bookmark=[[NSData alloc] initWithBase64EncodedString:args[0] options:0];
+        NSURL *folder=[NSURL URLByResolvingBookmarkData:bookmark options:0 relativeToURL:nil bookmarkDataIsStale:NULL error:NULL];
+        if (!folder) return -1;
+        BOOL access=[folder startAccessingSecurityScopedResource];
+        NSURL *url=[folder URLByAppendingPathComponent:args[2] isDirectory:NO];
+        NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        __block int result=-1;
+        [coordinator coordinateWritingItemAtURL:url options:0 error:NULL byAccessor:^(NSURL *out) {
+            NSError *error=nil;
+            if ([[NSFileManager defaultManager] copyItemAtURL:[NSURL fileURLWithPath:args[1]] toURL:out error:&error]) result=0;
+            else if ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code==NSFileWriteFileExistsError) result=1;
+        }];
+        if (access) [folder stopAccessingSecurityScopedResource];
+        return result;
+    }
+}
+
+// Called from the file-operation worker. PhotoKit owns the system confirmation
+// and applies the whole selection in one transaction.
+void nabi_delete_originals(const uint8_t *json, size_t length, int *results, size_t count) {
+    @autoreleasepool {
+        NSArray *args = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:json length:length]
+            options:0 error:nil];
+        if (args.count != 3) return;
+        NSString *source = args[0];
+        BOOL folderSource = [args[1] boolValue];
+        NSArray<NSString *> *tokens = args[2];
+        if (tokens.count != count || !count) return;
+        if (nabi_photos_is_collection(source)) {
+            int auth = nabi_mobile_photo_status();
+            int result = 2;
+            if (auth == 3 || auth == 4) {
+                PHFetchResult<PHAsset *> *assets = [PHAsset fetchAssetsWithLocalIdentifiers:tokens options:nil];
+                BOOL allowed = assets.count == count;
+                for (PHAsset *asset in assets) {
+                    if (asset.mediaType != PHAssetMediaTypeImage || ![asset canPerformEditOperation:PHAssetEditOperationDelete]) allowed = NO;
+                }
+                if (allowed) {
+                    NSError *error = nil;
+                    BOOL deleted = [PHPhotoLibrary.sharedPhotoLibrary performChangesAndWait:^{
+                        [PHAssetChangeRequest deleteAssets:assets];
+                    } error:&error];
+                    result = deleted ? 0 : (error.code == PHPhotosErrorUserCancelled ? 1 : 3);
+                }
+            }
+            for (size_t i = 0; i < count; ++i) results[i] = result;
+            return;
+        }
+        NSURL *folder = folderSource ? nabi_output_source(source) : nil;
+        BOOL scoped = [folder startAccessingSecurityScopedResource];
+        for (size_t i = 0; i < count; ++i) {
+            NSString *encoded = tokens[i];
+            NSRange separator = [encoded rangeOfString:@"/"];
+            if (separator.location == NSNotFound) continue;
+            NSString *identity = [encoded substringToIndex:separator.location];
+            NSString *token = [encoded substringFromIndex:NSMaxRange(separator)];
+            if (!token.length) continue;
+            NSURL *item = nil;
+            if (folderSource) {
+                if (!folder || ![token.lastPathComponent isEqual:token] || [@[@".", @".."] containsObject:token]) continue;
+                item = [folder URLByAppendingPathComponent:token isDirectory:NO];
+            } else {
+                NSData *bookmark = [[NSData alloc] initWithBase64EncodedString:token options:0];
+                if (!bookmark) continue;
+                item = [NSURL URLByResolvingBookmarkData:bookmark options:NSURLBookmarkResolutionWithoutUI
+                    relativeToURL:nil bookmarkDataIsStale:NULL error:nil];
+            }
+            if (!item.isFileURL) continue;
+            BOOL itemScoped = !folderSource && [item startAccessingSecurityScopedResource];
+            NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+            [coordinator coordinateWritingItemAtURL:item options:NSFileCoordinatorWritingForDeleting error:nil byAccessor:^(NSURL *original) {
+                if (![identity isEqualToString:nabi_file_identity(original)]) return;
+                if ([NSFileManager.defaultManager trashItemAtURL:original resultingItemURL:NULL error:nil]) results[i] = 0;
+            }];
+            if (itemScoped) [item stopAccessingSecurityScopedResource];
+        }
+        if (scoped) [folder stopAccessingSecurityScopedResource];
+    }
 }

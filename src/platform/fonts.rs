@@ -1,11 +1,8 @@
-//! Use the platform's UI fonts without blocking the first image frame.
+//! Use the platform's UI fonts from the first text layout.
 use eframe::egui;
 use std::{
     collections::HashMap,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicU8, Ordering},
-    },
+    sync::{Arc, OnceLock},
 };
 
 /// Han ideographs differ by region, so the UI language's CJK font goes first.
@@ -27,34 +24,25 @@ impl Han {
             _ => None,
         }
     }
-
-    fn key(first: Option<Self>) -> u8 {
-        first.map_or(1, |han| han as u8 + 2)
-    }
 }
 
-/// 0 until `install` runs, so headless UI tests keep egui's bundled fonts.
-static INSTALLED: AtomicU8 = AtomicU8::new(0);
+pub fn prepare() {
+    // Overlap discovery with window, GPU and viewer initialization.
+    std::thread::spawn(SystemFonts::get);
+}
 
-pub fn install(ctx: egui::Context) {
+pub fn install(ctx: &egui::Context) {
     let first = Han::for_language(&crate::i18n::current());
-    let key = Han::key(first);
-    INSTALLED.store(key, Ordering::SeqCst);
-    std::thread::spawn(move || {
-        let fonts = system_fonts(first);
-        // A later language change may have queued a newer font order.
-        if INSTALLED.load(Ordering::SeqCst) == key {
-            ctx.set_fonts(fonts);
-            ctx.request_repaint();
-        }
-    });
+    ctx.set_fonts(SystemFonts::get().definitions(first));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("system-font-language"), first));
 }
 
-/// Reorders CJK fonts after the UI language changes.
+/// Reorders the already loaded faces when the UI language changes.
 pub fn sync_language(ctx: &egui::Context) {
-    let installed = INSTALLED.load(Ordering::SeqCst);
-    if installed != 0 && installed != Han::key(Han::for_language(&crate::i18n::current())) {
-        install(ctx.clone());
+    let installed =
+        ctx.data(|data| data.get_temp::<Option<Han>>(egui::Id::unique("system-font-language")));
+    if installed.is_some_and(|first| first != Han::for_language(&crate::i18n::current())) {
+        install(ctx);
     }
 }
 
@@ -256,71 +244,98 @@ fn font_data(database: &fontdb::Database, id: fontdb::ID) -> Option<egui::FontDa
     })
 }
 
-fn system_fonts(first: Option<Han>) -> egui::FontDefinitions {
-    let mut fonts = egui::FontDefinitions::default();
-    let database = database();
-    let mut generic: Vec<_> = database
-        .faces()
-        .filter(|face| {
-            !face.families.iter().any(|(name, _)| {
-                name.to_ascii_lowercase()
-                    .replace(" ", "")
-                    .contains("lastresort")
-            })
-        })
-        .collect();
-    generic.sort_by_key(|face| {
-        let family = face.families.first().map_or("", |(name, _)| name.as_str());
-        (
-            style_rank(face),
-            !(family.starts_with("Noto Sans")
-                || family.starts_with(".SF")
-                || family.starts_with("Geeza")),
-            family.to_owned(),
-        )
-    });
-    // Each face is loaded once; a UI face that also covers a script is reused as its fallback.
-    let mut loaded = HashMap::new();
-    let mut load = |fonts: &mut egui::FontDefinitions, id| -> Option<String> {
-        if let Some(name) = loaded.get(&id) {
-            return Some(String::clone(name));
-        }
-        let data = font_data(database, id)?;
-        let name = format!("system-{}", loaded.len() + 1);
-        fonts.font_data.insert(name.clone(), Arc::new(data));
-        loaded.insert(id, name.clone());
-        Some(name)
-    };
-    // The system UI faces replace egui's bundled Ubuntu/Hack as the primary fonts.
-    for (role, family) in [
-        (Role::Ui, egui::FontFamily::Proportional),
-        (Role::Monospace, egui::FontFamily::Monospace),
-    ] {
-        if let Some(name) = choose(database, &generic, role).and_then(|id| load(&mut fonts, id)) {
-            fonts.families.entry(family).or_default().insert(0, name);
-        }
+struct SystemFonts {
+    primary: egui::FontDefinitions,
+    fallbacks: Vec<(Role, String)>,
+}
+
+impl SystemFonts {
+    fn get() -> &'static Self {
+        static FONTS: OnceLock<SystemFonts> = OnceLock::new();
+        FONTS.get_or_init(Self::discover)
     }
-    for role in fallback_roles(first) {
-        let Some(id) = choose(database, &generic, role) else {
-            continue;
-        };
-        #[cfg(test)]
-        if std::env::var_os("NABI_TEXT_PREVIEW").is_some() {
-            println!(
-                "{role:?}: {:?}",
-                database.face(id).map(|face| &face.families)
-            );
-        }
-        let Some(name) = load(&mut fonts, id) else {
-            continue;
-        };
-        for family in fonts.families.values_mut() {
-            if !family.contains(&name) {
-                family.push(name.clone());
+
+    fn definitions(&self, first: Option<Han>) -> egui::FontDefinitions {
+        let mut fonts = self.primary.clone();
+        for role in fallback_roles(first) {
+            if let Some((_, name)) = self.fallbacks.iter().find(|(item, _)| *item == role) {
+                for family in fonts.families.values_mut() {
+                    if !family.contains(name) {
+                        family.push(name.clone());
+                    }
+                }
             }
         }
+        fonts
     }
-    fonts
+
+    fn discover() -> Self {
+        let mut fonts = egui::FontDefinitions::default();
+        let database = database();
+        let mut generic: Vec<_> = database
+            .faces()
+            .filter(|face| {
+                !face.families.iter().any(|(name, _)| {
+                    name.to_ascii_lowercase()
+                        .replace(" ", "")
+                        .contains("lastresort")
+                })
+            })
+            .collect();
+        generic.sort_by_key(|face| {
+            let family = face.families.first().map_or("", |(name, _)| name.as_str());
+            (
+                style_rank(face),
+                !(family.starts_with("Noto Sans")
+                    || family.starts_with(".SF")
+                    || family.starts_with("Geeza")),
+                family.to_owned(),
+            )
+        });
+        // Each face is loaded once; a UI face that also covers a script is reused as its fallback.
+        let mut loaded = HashMap::new();
+        let mut load = |fonts: &mut egui::FontDefinitions, id| -> Option<String> {
+            if let Some(name) = loaded.get(&id) {
+                return Some(String::clone(name));
+            }
+            let data = font_data(database, id)?;
+            let name = format!("system-{}", loaded.len() + 1);
+            fonts.font_data.insert(name.clone(), Arc::new(data));
+            loaded.insert(id, name.clone());
+            Some(name)
+        };
+        // The system UI faces replace egui's bundled Ubuntu/Hack as the primary fonts.
+        for (role, family) in [
+            (Role::Ui, egui::FontFamily::Proportional),
+            (Role::Monospace, egui::FontFamily::Monospace),
+        ] {
+            if let Some(name) = choose(database, &generic, role).and_then(|id| load(&mut fonts, id))
+            {
+                fonts.families.entry(family).or_default().insert(0, name);
+            }
+        }
+        let mut fallbacks = Vec::new();
+        for role in fallback_roles(None) {
+            let Some(id) = choose(database, &generic, role) else {
+                continue;
+            };
+            #[cfg(test)]
+            if std::env::var_os("NABI_TEXT_PREVIEW").is_some() {
+                println!(
+                    "{role:?}: {:?}",
+                    database.face(id).map(|face| &face.families)
+                );
+            }
+            let Some(name) = load(&mut fonts, id) else {
+                continue;
+            };
+            fallbacks.push((role, name));
+        }
+        Self {
+            primary: fonts,
+            fallbacks,
+        }
+    }
 }
 
 #[cfg(test)]

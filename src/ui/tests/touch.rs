@@ -15,7 +15,7 @@ fn viewer(touch: TouchSettings, size: egui::Vec2) -> TestWindow {
         ..Default::default()
     });
     window.screen_size = size;
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window
 }
 
@@ -81,7 +81,7 @@ fn touch_swipe_and_one_finger_pan_can_be_disabled_independently() {
         assert!(!window.drag_pointer(start, egui::vec2(-100., 0.)));
         assert!(!window.drag_pointer(start, egui::vec2(0., 80.)));
         assert_eq!(window.photo_rects().1, before);
-        assert!(window.draw(None).0.contains("1 / 5"));
+        assert!(window.draw(None).0.contains("(1/5)"));
 
         let mut window = viewer(
             TouchSettings {
@@ -91,7 +91,7 @@ fn touch_swipe_and_one_finger_pan_can_be_disabled_independently() {
             size,
         );
         assert!(!window.drag_pointer(start, egui::vec2(-100., 0.)));
-        window.wait_for("2 / 5");
+        window.wait_for("(2/5)");
 
         let mut window = viewer(
             TouchSettings {
@@ -107,7 +107,7 @@ fn touch_swipe_and_one_finger_pan_can_be_disabled_independently() {
         let before = window.photo_rects().1;
         assert!(!window.drag_pointer(start, egui::vec2(-100., 0.)));
         assert!(window.photo_rects().1.center().x < before.center().x - 50.);
-        assert!(window.draw(None).0.contains("1 / 5"));
+        assert!(window.draw(None).0.contains("(1/5)"));
     }
 }
 
@@ -126,12 +126,26 @@ fn touch_double_tap_and_long_press_use_touch_assignments() {
         );
         window.click(position);
         window.click(position);
-        window.wait_for("2 / 5");
+        window.wait_for("(2/5)");
         assert!(window.titlebar_visible());
         window.time += 1.;
         long_press(&mut window, position);
-        window.wait_for("1 / 5");
+        window.wait_for("(1/5)");
         assert!(!window.draw(None).0.contains("Bookmarks"));
+    }
+}
+
+#[test]
+fn default_double_tap_enters_and_leaves_fullscreen() {
+    let _phone = PhonePreview::enter();
+    let mut window = viewer(TouchSettings::default(), egui::vec2(390., 844.));
+    let center = egui::pos2(195., 400.);
+    for visible in [false, true] {
+        window.time += 1.;
+        window.click(center);
+        window.click(center);
+        window.draw(None);
+        assert_eq!(window.titlebar_visible(), visible);
     }
 }
 
@@ -191,10 +205,10 @@ fn desktop_double_click_keeps_its_mouse_assignment() {
     });
     window.reveal_controls();
     window.draw(Some(Key::H));
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.click(egui::pos2(540., 380.));
     window.click(egui::pos2(540., 380.));
-    window.wait_for("2 / 5");
+    window.wait_for("(2/5)");
 }
 
 #[test]
@@ -263,7 +277,7 @@ fn touch_pinch_and_two_finger_pan_have_independent_switches() {
             window.draw(None);
             assert!(!window.titlebar_visible());
             window.click(egui::pos2(195., 400.));
-            window.wait_for("1 / 5");
+            window.wait_for("(1/5)");
             assert!(window.titlebar_visible());
         }
     }

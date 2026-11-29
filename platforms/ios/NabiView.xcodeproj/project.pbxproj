@@ -32,13 +32,13 @@
             buildRules = ();
             dependencies = ();
             name = NabiView;
-            productName = "NABI VIEW";
+            productName = "NABI View";
             productReference = A00000000000000000000005;
             productType = "com.apple.product-type.application";
         };
         A00000000000000000000005 = {
             isa = PBXFileReference; explicitFileType = wrapper.application;
-            includeInIndex = 0; path = "NABI VIEW.app"; sourceTree = BUILT_PRODUCTS_DIR;
+            includeInIndex = 0; path = "NABI View.app"; sourceTree = BUILT_PRODUCTS_DIR;
         };
         A00000000000000000000006 = {
             isa = PBXFileReference; lastKnownFileType = text.plist.xml;
@@ -88,10 +88,10 @@
         A00000000000000000000022 = {
             isa = XCBuildConfiguration; name = Debug;
             buildSettings = {
-                PRODUCT_NAME = "NABI VIEW";
+                PRODUCT_NAME = "NABI View";
                 EXECUTABLE_NAME = "nabi-view";
                 PRODUCT_BUNDLE_IDENTIFIER = saro.nabi.view;
-                MARKETING_VERSION = 1.2.3;
+                MARKETING_VERSION = 1.3.0;
                 CURRENT_PROJECT_VERSION = 1;
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 ALWAYS_SEARCH_USER_PATHS = NO;
@@ -113,10 +113,10 @@
         A00000000000000000000023 = {
             isa = XCBuildConfiguration; name = Release;
             buildSettings = {
-                PRODUCT_NAME = "NABI VIEW";
+                PRODUCT_NAME = "NABI View";
                 EXECUTABLE_NAME = "nabi-view";
                 PRODUCT_BUNDLE_IDENTIFIER = saro.nabi.view;
-                MARKETING_VERSION = 1.2.3;
+                MARKETING_VERSION = 1.3.0;
                 CURRENT_PROJECT_VERSION = 1;
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 ALWAYS_SEARCH_USER_PATHS = NO;

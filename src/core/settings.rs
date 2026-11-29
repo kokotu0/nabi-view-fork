@@ -128,7 +128,7 @@ impl Default for MouseSettings {
             wheel: "zoom".into(),
             primary_wheel: MOUSE_NONE.into(),
             reverse_wheel: false,
-            right_click: "recent".into(),
+            right_click: "open".into(),
             middle_click: CLICK_MENU.into(),
             double_click: "fullscreen".into(),
             back_button: "prev".into(),
@@ -171,7 +171,9 @@ impl MouseSettings {
             (&mut self.back_button, defaults.back_button),
             (&mut self.forward_button, defaults.forward_button),
         ] {
-            if !valid_click_action(value) {
+            if value == "recent" {
+                *value = "open".into();
+            } else if !valid_click_action(value) {
                 *value = default;
             }
         }
@@ -203,7 +205,7 @@ impl Default for TouchSettings {
             pinch_zoom: true,
             one_finger_pan: true,
             two_finger_pan: true,
-            double_tap: "fit".into(),
+            double_tap: "fullscreen".into(),
             long_press: CLICK_MENU.into(),
         }
     }
@@ -220,7 +222,9 @@ impl TouchSettings {
             (&mut self.double_tap, defaults.double_tap),
             (&mut self.long_press, defaults.long_press),
         ] {
-            if !valid_touch_action(value) {
+            if value == "recent" {
+                *value = "open".into();
+            } else if !valid_touch_action(value) {
                 *value = default;
             }
         }
@@ -318,6 +322,8 @@ pub struct Settings {
     #[serde(default)]
     pub bookmark_shortcut_migrated: bool,
     #[serde(default)]
+    pub select_all_migrated: bool,
+    #[serde(default)]
     pub single_step_shortcuts_migrated: bool,
     #[serde(default)]
     pub transform_shortcuts_migrated: bool,
@@ -372,6 +378,7 @@ impl Default for Settings {
             move_shortcut_migrated: true,
             settings_shortcut_migrated: true,
             bookmark_shortcut_migrated: true,
+            select_all_migrated: true,
             single_step_shortcuts_migrated: true,
             transform_shortcuts_migrated: true,
             transform_rty_shortcuts_migrated: true,
@@ -405,14 +412,31 @@ impl Settings {
             );
         }
         if let Some(rows) = &mut self.keyboard_shortcuts {
+            // Older default lists placed the library key after the folder key.
+            // Keep those lists recognizable by the earlier default migrations.
+            if let Some(at) = rows.windows(3).position(|r| {
+                r[0].action == "open"
+                    && r[0].key == "Primary+O"
+                    && r[1].action == "folder"
+                    && r[1].key == "Primary+Shift+O"
+                    && r[2].action == "recent"
+                    && r[2].key == "Primary+Alt+Shift+O"
+            }) {
+                rows.swap(at + 1, at + 2);
+            }
             for row in rows {
                 if row.action == "help" {
                     row.action = "about".into();
+                } else if row.action == "recent" {
+                    row.action = "open".into();
                 }
             }
         }
         self.shortcuts.clear();
         let mut current_defaults = crate::core::commands::default_shortcut_rows();
+        if !self.select_all_migrated {
+            current_defaults.retain(|row| row.action != "select-all");
+        }
         if !self.transform_shortcuts_migrated {
             // Older upgrades must still recognize the pre-rotation defaults.
             current_defaults.retain(|row| row.action != "rotate-right");
@@ -569,10 +593,10 @@ impl Settings {
                     .iter()
                     .any(|row| row.action == "bookmark" || row.key == "B")
             {
-                // Keep the default order: right after the recent-folders key.
+                // Keep the default order after the Open and folder bindings.
                 let at = rows
                     .iter()
-                    .rposition(|row| row.action == "recent")
+                    .rposition(|row| matches!(row.action.as_str(), "open" | "folder"))
                     .map_or(rows.len(), |index| index + 1);
                 rows.insert(
                     at,
@@ -676,6 +700,29 @@ impl Settings {
                 self.transform_shortcuts_migrated = true;
                 self.transform_rty_shortcuts_migrated = true;
             }
+        }
+        if !self.select_all_migrated {
+            if let Some(rows) = &mut self.keyboard_shortcuts
+                && !rows.is_empty()
+                && rows.len() < MAX_SHORTCUTS
+                && !rows.iter().any(|row| {
+                    row.action == "select-all"
+                        || crate::core::commands::canonical_chord(&row.key) == "Primary+A"
+                })
+            {
+                let at = rows
+                    .iter()
+                    .position(|row| row.action == "check")
+                    .map_or(rows.len(), |i| i + 1);
+                rows.insert(
+                    at,
+                    KeyboardShortcut {
+                        action: "select-all".into(),
+                        key: "Primary+A".into(),
+                    },
+                );
+            }
+            self.select_all_migrated = true;
         }
     }
 

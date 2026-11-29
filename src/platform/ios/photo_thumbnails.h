@@ -37,4 +37,9 @@ int nabi_photo_thumbnail(const char *asset_token, const char *resource_name,
                          uint32_t max_edge, uint8_t *rgba, size_t capacity,
                          uint32_t *width, uint32_t *height,
                          bool (*live)(void *), void *context);
+// A current local cover for a built-in collection, including limited access.
+// Same image bounds and worker-only calling convention as nabi_photo_thumbnail.
+int nabi_photo_collection_thumbnail(const char *source, uint32_t edge, uint8_t *rgba,
+                                    size_t capacity, uint32_t *width, uint32_t *height,
+                                    bool (*supported)(const char *));
 #endif

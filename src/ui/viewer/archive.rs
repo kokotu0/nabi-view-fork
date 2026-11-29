@@ -191,13 +191,15 @@ impl Viewer {
         }
         self.move_dialog.is_some()
             || self.rename_dialog.is_some()
+            || self.convert_dialog.is_some()
             || self.archives.password_prompt_open()
     }
 
     /// Moving, deleting and restoring files does not apply inside an archive.
     pub(super) fn blocked_in_archive(&mut self, ctx: &egui::Context, id: &str) -> bool {
-        let blocked =
-            matches!(id, "move" | "normalize-names" | "trash" | "undo-trash") && self.in_archive();
+        let blocked = self.in_archive()
+            && (matches!(id, "move" | "normalize-names" | "trash")
+                || (id == "undo-trash" && self.undo_target().is_none()));
         if blocked {
             self.show_toast(ctx, tr("not-available-in-archives"));
         }
@@ -220,9 +222,8 @@ impl Viewer {
         };
         #[cfg(all(target_os = "macos", not(test)))]
         let source = access.path.clone();
-        if self.folder.as_ref() != Some(&source) {
-            self.checked.clear();
-        }
+        // Opening extracts a new set of temporary paths, even for the same archive.
+        self.forget_selection();
         self.reset_view();
         #[cfg(all(target_os = "macos", not(test)))]
         {

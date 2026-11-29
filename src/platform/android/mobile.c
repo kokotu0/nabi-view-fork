@@ -44,7 +44,9 @@ extern void nabi_android_source_snapshot(uint64_t);
 extern bool nabi_android_source_reused(uint64_t, uint64_t);
 extern bool nabi_mobile_import_deferred_utf16(const unsigned short *, size_t, const unsigned short *, size_t,
     uint64_t, int64_t, int);
-extern void nabi_android_media_access_changed(void);
+extern void nabi_android_media_changed(bool full_access_lost);
+extern void nabi_mobile_reserved_regions_changed(const float *bounds, size_t count);
+extern bool nabi_android_supports_image(const unsigned short *name, size_t length);
 
 // Readers may run on the UI, render and import threads simultaneously. Only
 // host replacement/teardown is exclusive; a slow import must not block insets.
@@ -164,9 +166,19 @@ static jboolean document_deferred(JNIEnv *env, jobject self, jstring name, jstri
     leave_callback();
     return result;
 }
-static void media_access_changed(JNIEnv *env, jobject self) {
+static void media_changed(JNIEnv *env, jobject self, jboolean full_access_lost) {
     if (!enter_callback(env, self)) return;
-    nabi_android_media_access_changed(); leave_callback();
+    nabi_android_media_changed(full_access_lost == JNI_TRUE); leave_callback();
+}
+// Pure suffix check called from a thumbnail worker that already holds the host lock.
+static jboolean supports_image(JNIEnv *env, jclass cls, jstring name) {
+    (void)cls;
+    if (!name) return JNI_FALSE;
+    const jchar *chars = (*env)->GetStringChars(env, name, NULL);
+    if (!chars) return JNI_FALSE;
+    bool result = nabi_android_supports_image(chars, (size_t)(*env)->GetStringLength(env, name));
+    (*env)->ReleaseStringChars(env, name, chars);
+    return result;
 }
 static jboolean document(JNIEnv *env, jobject self, jint fd, jstring name) {
     if (!enter_callback(env, self)) { if (fd >= 0) close(fd); return false; }
@@ -229,6 +241,52 @@ static void insets(JNIEnv *env, jobject self, jfloat top, jfloat right, jfloat b
     leave_callback();
 }
 
+static void reserved_regions(JNIEnv *env, jobject self, jfloatArray bounds) {
+    if (!enter_callback(env, self)) return;
+    jsize length = (*env)->GetArrayLength(env, bounds);
+    if (length == 0) {
+        nabi_mobile_reserved_regions_changed(NULL, 0);
+    } else if (length % 4 == 0) {
+        jfloat *data = (*env)->GetFloatArrayElements(env, bounds, NULL);
+        if (data) {
+            nabi_mobile_reserved_regions_changed(data, (size_t)length / 4);
+            (*env)->ReleaseFloatArrayElements(env, bounds, data, JNI_ABORT);
+        }
+    }
+    leave_callback();
+}
+
+extern void nabi_output_selection(const unsigned short *, size_t);
+static jmethodID output_pick_method, output_store_method;
+static void output_folder(JNIEnv *env, jobject self, jstring json) {
+    if (!enter_callback(env,self)) return;
+    const jchar *text = json ? (*env)->GetStringChars(env,json,NULL) : NULL;
+    nabi_output_selection(text,text ? (*env)->GetStringLength(env,json) : 0);
+    if (text) (*env)->ReleaseStringChars(env,json,text);
+    leave_callback();
+}
+bool nabi_pick_output_folder(const unsigned char *id, size_t len, bool prompt) {
+    bool attached; JNIEnv *env = environment(&attached);
+    if (!env) return false;
+    char source[65] = {0};
+    if (len > 64) { release(attached); return false; }
+    memcpy(source, id, len);
+    jstring key = (*env)->NewStringUTF(env,source);
+    if (output_pick_method && key) (*env)->CallVoidMethod(env,activity,output_pick_method,key,(jboolean)prompt);
+    if (key) (*env)->DeleteLocalRef(env,key);
+    bool ok = !clear_exception(env) && output_pick_method;
+    release(attached); return ok;
+}
+int nabi_store_output_json(const unsigned short *text,int length) {
+    bool attached; JNIEnv *env = environment(&attached);
+    if (!env) return -1;
+    jstring json = (*env)->NewString(env,text,length);
+    int result = json && output_store_method ? (*env)->CallIntMethod(env,activity,output_store_method,json) : -1;
+    if (json) (*env)->DeleteLocalRef(env,json);
+    if (clear_exception(env)) result = -1;
+    release(attached); return result;
+}
+
 void nabi_android_init(void *java_vm, void *native_activity) {
     pthread_rwlock_wrlock(&host_lock);
     vm = (JavaVM *)java_vm;
@@ -238,6 +296,7 @@ void nabi_android_init(void *java_vm, void *native_activity) {
     activity = (*env)->NewGlobalRef(env, (jobject)native_activity);
     jclass cls = (*env)->GetObjectClass(env, activity);
     JNINativeMethod methods[] = {
+        {"nativeOutputFolder", "(Ljava/lang/String;)V", (void *)output_folder},
         {"nativeText", "(Ljava/lang/String;)Ljava/lang/String;", (void *)translated_text},
         {"nativeIsRtl", "()Z", (void *)translated_direction},
         {"nativeRequestStarted", "()V", (void *)request_started},
@@ -251,6 +310,7 @@ void nabi_android_init(void *java_vm, void *native_activity) {
         {"nativeLocaleChanged", "()V", (void *)locale_changed},
         {"nativeWindowModeChanged", "(I)V", (void *)window_mode_changed},
         {"nativeInsets", "(FFFF)V", (void *)insets},
+        {"nativeReservedRegions", "([F)V", (void *)reserved_regions},
         {"nativeBeginFolder", "()Z", (void *)begin_folder},
         {"nativeSettings", "(I)V", (void *)settings},
         {"nativeExportResult", "(Z)V", (void *)export_result},
@@ -258,9 +318,12 @@ void nabi_android_init(void *java_vm, void *native_activity) {
         {"nativeSourceSnapshot", "(J)V", (void *)source_snapshot},
         {"nativeSourceReused", "(JJ)Z", (void *)source_reused},
         {"nativeDocumentDeferred", "(Ljava/lang/String;Ljava/lang/String;JJI)Z", (void *)document_deferred},
-        {"nativeMediaAccessChanged", "()V", (void *)media_access_changed},
+        {"nativeMediaChanged", "(Z)V", (void *)media_changed},
+        {"nativeSupportsImage", "(Ljava/lang/String;)Z", (void *)supports_image},
     };
     (*env)->RegisterNatives(env, cls, methods, sizeof(methods) / sizeof(methods[0]));
+    output_pick_method = (*env)->GetMethodID(env,cls,"pickOutputFolder","(Ljava/lang/String;Z)V");
+    output_store_method = (*env)->GetMethodID(env,cls,"storeConverted","(Ljava/lang/String;)I");
     pick_method = (*env)->GetMethodID(env, cls, "pickImages", "()V");
     copy_method = (*env)->GetMethodID(env, cls, "copyText", "(Ljava/lang/String;)V");
     exit_method = (*env)->GetMethodID(env, cls, "closeViewer", "()V");
@@ -308,6 +371,7 @@ void nabi_android_init(void *java_vm, void *native_activity) {
 }
 
 void nabi_android_shutdown(void) {
+    nabi_output_selection(NULL, 0);
     pthread_rwlock_wrlock(&host_lock);
     bool attached;
     JNIEnv *env = attach_environment(&attached);

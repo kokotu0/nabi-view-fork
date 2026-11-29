@@ -1,7 +1,7 @@
 //! Platform-independent phone/tablet layout and gesture decisions.
-use eframe::egui::Pos2;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
-use eframe::egui::{Rect, Vec2};
+use eframe::egui::Vec2;
+use eframe::egui::{Pos2, Rect};
 
 thread_local! { static PREVIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub(crate) fn preview_enabled() -> bool {
@@ -13,6 +13,47 @@ pub(crate) fn set_preview(enabled: bool) {
 }
 
 pub(crate) use crate::core::commands::mobile_supported as supported;
+
+/// Largest contiguous part of a UI region that avoids camera cutouts and hinge
+/// divisions. A separating fold can be a line with zero width or height.
+pub(crate) fn unobstructed_rect(bounds: Rect, reserved: &[Rect]) -> Rect {
+    let overlaps = |a: Rect, b: Rect| {
+        a.left() < b.right() && b.left() < a.right() && a.top() < b.bottom() && b.top() < a.bottom()
+    };
+    if !reserved.iter().any(|r| overlaps(bounds, *r)) {
+        return bounds;
+    }
+    let mut cuts: Vec<_> = reserved
+        .iter()
+        .filter(|r| overlaps(bounds, **r))
+        .map(|r| bounds.intersect(*r))
+        .collect();
+    cuts.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let mut best = Rect::from_min_size(bounds.min, eframe::egui::Vec2::ZERO);
+    let mut consider = |min, max| {
+        let candidate = Rect::from_min_max(min, max);
+        if candidate.area() > best.area() {
+            best = candidate;
+        }
+    };
+    // A maximal empty rectangle's left/right edges touch the window or a cut.
+    for left in std::iter::once(bounds.left()).chain(cuts.iter().map(Rect::right)) {
+        for right in std::iter::once(bounds.right()).chain(cuts.iter().map(Rect::left)) {
+            if right <= left {
+                continue;
+            }
+            let mut top = bounds.top();
+            for cut in cuts.iter().filter(|r| r.left() < right && left < r.right()) {
+                if cut.top() > top {
+                    consider(Pos2::new(left, top), Pos2::new(right, cut.top()));
+                }
+                top = top.max(cut.bottom());
+            }
+            consider(Pos2::new(left, top), Pos2::new(right, bounds.bottom()));
+        }
+    }
+    best
+}
 
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) fn safe_rect(screen: Rect, insets: [f32; 4], pixels_per_point: f32) -> Rect {
@@ -63,7 +104,7 @@ impl TouchGesture {
         self.multiple = false;
         self.pan_only = false;
     }
-    pub fn finish(&mut self, end: Pos2, rtl: bool) -> Option<bool> {
+    pub fn finish(&mut self, end: Pos2) -> Option<bool> {
         let delta = end - self.start.take()?;
         if self.pan_only
             || self.multiple
@@ -72,7 +113,7 @@ impl TouchGesture {
         {
             return None;
         }
-        Some((delta.x < 0.) != rtl)
+        Some(delta.x < 0.)
     }
     pub fn active(&self) -> bool {
         self.start.is_some()
@@ -97,19 +138,40 @@ impl TouchGesture {
 mod tests {
     use super::*;
     #[test]
-    fn swipe_respects_reading_direction_and_multitouch() {
+    fn a_hinge_and_camera_leave_the_largest_contiguous_photo_region() {
+        let rect = |x1, y1, x2, y2| Rect::from_min_max(Pos2::new(x1, y1), Pos2::new(x2, y2));
+        let screen = rect(0., 0., 1000., 650.);
+        let hinge = rect(600., 0., 600., 650.);
+        let camera = rect(24., 0., 124., 40.);
+        let pane = rect(0., 40., 600., 650.);
+        assert_eq!(unobstructed_rect(screen, &[camera, hinge]), pane);
+        assert_eq!(unobstructed_rect(screen, &[hinge, camera]), pane);
+        let right_rail = rect(922., 47., 1000., 650.);
+        assert_eq!(unobstructed_rect(right_rail, &[camera, hinge]), right_rail);
+        let flat_fold = rect(0., 240., 1000., 240.);
+        assert_eq!(
+            unobstructed_rect(screen, &[flat_fold]),
+            rect(0., 240., 1000., 650.)
+        );
+        assert_eq!(
+            unobstructed_rect(screen, &[rect(0., -12., 1000., 0.)]),
+            screen
+        );
+    }
+    #[test]
+    fn swipe_left_advances_and_swipe_right_goes_back() {
         let mut gesture = TouchGesture::default();
         gesture.start(Pos2::new(200., 100.));
-        assert_eq!(gesture.finish(Pos2::new(120., 105.), false), Some(true));
+        assert_eq!(gesture.finish(Pos2::new(120., 105.)), Some(true));
         gesture.start(Pos2::new(200., 100.));
-        assert_eq!(gesture.finish(Pos2::new(120., 105.), true), Some(false));
+        assert_eq!(gesture.finish(Pos2::new(280., 105.)), Some(false));
         gesture.start(Pos2::new(200., 100.));
         gesture.multiple();
-        assert_eq!(gesture.finish(Pos2::new(120., 105.), false), None);
+        assert_eq!(gesture.finish(Pos2::new(120., 105.)), None);
         gesture.start(Pos2::new(200., 100.));
-        assert_eq!(gesture.finish(Pos2::new(170., 105.), false), None);
+        assert_eq!(gesture.finish(Pos2::new(170., 105.)), None);
         gesture.start(Pos2::new(200., 100.));
-        assert_eq!(gesture.finish(Pos2::new(120., 220.), false), None);
+        assert_eq!(gesture.finish(Pos2::new(120., 220.)), None);
     }
     #[test]
     fn pan_lock_survives_motion_until_a_new_touch_starts() {
@@ -119,10 +181,10 @@ mod tests {
         assert!(gesture.pan_only());
         assert_eq!(gesture.swipe_offset(Pos2::new(80., 100.)), None);
         assert_eq!(gesture.horizontal_offset(Pos2::new(80., 100.)), None);
-        assert_eq!(gesture.finish(Pos2::new(80., 100.), false), None);
+        assert_eq!(gesture.finish(Pos2::new(80., 100.)), None);
         gesture.start(Pos2::new(200., 100.));
         assert!(!gesture.pan_only());
-        assert_eq!(gesture.finish(Pos2::new(80., 100.), false), Some(true));
+        assert_eq!(gesture.finish(Pos2::new(80., 100.)), Some(true));
     }
     #[test]
     fn converts_safe_area_from_physical_pixels() {

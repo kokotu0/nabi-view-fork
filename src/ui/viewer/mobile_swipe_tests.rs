@@ -409,7 +409,7 @@ fn pinch_primary_finger_handoff_cannot_restart_as_a_page_swipe() {
 }
 
 #[test]
-fn swipe_tracks_finger_and_settles_in_both_directions_and_spreads() {
+fn swipe_tracks_finger_and_follows_list_order_in_both_reading_directions() {
     let _mobile = Mobile::enter();
     for spread in [false, true] {
         for rtl in [false, true] {
@@ -419,6 +419,7 @@ fn swipe_tracks_finger_and_settles_in_both_directions_and_spreads() {
                 app.settings.spread = spread;
                 app.settings.cover = false;
                 app.landscape = spread;
+                app.focus_index = 2;
                 app.layout_monitor = egui::vec2(1200., 800.);
                 let size = if spread {
                     egui::vec2(900., 650.)
@@ -427,9 +428,13 @@ fn swipe_tracks_finger_and_settles_in_both_directions_and_spreads() {
                 };
                 let first = frame(&mut app, &ctx, 0., vec![], size);
                 let canvas = app.presentation.canvas.unwrap();
-                let outgoing = app.pictures[&app.files[0]].handle.id();
+                let outgoing = app.pictures[&app.files[2]].handle.id();
                 let original = bounds(&first, outgoing).unwrap().0;
-                let target = app.swipe_target((delta < 0.) != rtl).unwrap();
+                let target = match (delta < 0., spread) {
+                    (true, false) => 3,
+                    (true, true) => 4,
+                    (false, _) => 1,
+                };
                 let target_id = app.pictures[&app.files[target]].handle.id();
                 let start = canvas.center();
                 frame(
@@ -447,7 +452,7 @@ fn swipe_tracks_finger_and_settles_in_both_directions_and_spreads() {
                     vec![egui::Event::PointerMoved(end)],
                     size,
                 );
-                assert_eq!(app.focus_index, 0);
+                assert_eq!(app.focus_index, 2);
                 let (moved, clip) = bounds(&dragging, outgoing).unwrap();
                 assert!((moved.center().x - original.center().x - delta).abs() < 0.01);
                 assert!(canvas.contains_rect(clip));

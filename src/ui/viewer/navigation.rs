@@ -1,17 +1,24 @@
 use super::*;
 
 impl Viewer {
-    pub fn new_window(&mut self, path: Option<&Path>) {
+    pub fn new_window(&mut self, path: Option<&Path>) -> bool {
         if crate::app::is_mobile() {
             if let Some(path) = path {
                 self.open(path.to_owned());
             }
-            return;
+            return path.is_some();
+        }
+        #[cfg(test)]
+        if let Some(requests) = &mut self.launched_folders {
+            requests.extend(path.map(Path::to_owned));
+            return true;
         }
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         if let Err(error) = crate::app::launch_viewer(path) {
             self.last_error = error;
+            return false;
         }
+        true
     }
 
     pub(super) fn request_graceful_close(&mut self, ctx: &egui::Context) {
@@ -75,7 +82,7 @@ impl Viewer {
         } else if self.files.is_empty() && self.listing.is_none() {
             self.open(path);
         } else {
-            self.new_window(Some(&path));
+            return self.new_window(Some(&path));
         }
         true
     }
@@ -139,7 +146,7 @@ impl Viewer {
             path.parent().map(Path::to_owned)
         };
         if self.folder != folder {
-            self.checked.clear();
+            self.forget_selection();
         }
         self.reset_view();
         #[cfg(all(target_os = "macos", not(test)))]
@@ -208,6 +215,7 @@ impl Viewer {
         self.library.open = false;
         self.move_dialog = None;
         self.rename_dialog = None;
+        self.convert_dialog = None;
     }
 
     /// The saved spread applies only while the display is in landscape.
@@ -289,6 +297,8 @@ impl Viewer {
                 start - 1
             };
             self.focus_navigation(ctx, next);
+        } else {
+            self.show_toast(ctx, tr("no-open-images"));
         }
     }
 

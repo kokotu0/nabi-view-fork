@@ -1,5 +1,11 @@
 plugins { id("com.android.application") }
 
+dependencies {
+    implementation("androidx.window:window-java:1.5.1")
+    // The WindowManager Java adapter exposes AndroidX Consumer in its API.
+    implementation("androidx.core:core:1.8.0")
+}
+
 val nabiAbi = providers.gradleProperty("nabiAbi").orElse("arm64-v8a").get()
 require(nabiAbi in listOf("arm64-v8a", "x86_64", "all")) { "Unsupported ABI: $nabiAbi" }
 val nabiAbis = if (nabiAbi == "all") listOf("arm64-v8a", "x86_64") else listOf(nabiAbi)
@@ -26,7 +32,7 @@ val hasSigning = signingValues.values.all { it != null }
 require(hasSigning || signingValues.values.all { it == null }) { "Set all four NABI_ANDROID signing variables, or unset all of them" }
 if (hasSigning) require(file(signingValues.getValue("NABI_ANDROID_KEYSTORE")!!).isFile) { "Android signing keystore does not exist" }
 android {
-    namespace = "dev.nabi.view"
+    namespace = "saro.nabi.view"
     ndkVersion = nabiNdkVersion
     if (nabiNdkHome != null) ndkPath = nabiNdkHome
     compileSdk = 36

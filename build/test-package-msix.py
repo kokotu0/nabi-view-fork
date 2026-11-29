@@ -26,7 +26,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_manifest_escapes_publisher_and_quotes_file_path(self):
         identity = {"name": "Example.NabiView", "publisher": "CN=Example & Company",
-                    "publisher_display_name": "Example & Company", "display_name": "NABI VIEW"}
+                    "publisher_display_name": "Example & Company", "display_name": "NABI View"}
         msix.validate_identity(identity)
         xml = ET.tostring(msix.manifest(identity, "1.0.0.0", "x64").getroot())
         parsed = ET.fromstring(xml)

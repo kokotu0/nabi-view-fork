@@ -29,7 +29,7 @@ Options:
   -h, --help      Show this help.
 
 Outputs: <Cargo target directory>/<target>/release/ and package/<target>/.
-Finished macOS DMGs: <Cargo target directory>/dist/NABI-VIEW-macos-{arm64,x64,universal}.dmg.
+Finished macOS DMGs: <Cargo target directory>/dist/NABI-View-macos-{arm64,x64,universal}.dmg.
 Native builds require Rust, C/C++, CMake, Perl; x64 also requires NASM.
 Packaging requires Python 3.9+ (override with PYTHON=/path/to/python).
 Mac builds require macOS + Xcode tools; MSVC builds require Windows tools.
@@ -84,7 +84,7 @@ if [ "$interactive" = true ]; then
     command -v rustc >/dev/null 2>&1 || fail 'Rust is required. Install it and reopen the terminal.'
     host=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
     [ -n "$host" ] || fail 'Cannot determine the Rust host target.'
-    printf '\nNABI VIEW 빌드\n현재 환경: %s\n' "$host"
+    printf '\n나비 뷰 빌드\n현재 환경: %s\n' "$host"
     if [ -z "$requested" ]; then
         printf '\n빌드 대상\n  1) 현재 OS / CPU (기본)\n'
         case "$host" in

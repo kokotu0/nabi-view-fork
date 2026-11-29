@@ -113,6 +113,14 @@ def catalog(packages):
         files = notices(pkg, root)
         sources = [(p.relative_to(root).as_posix(), read_text(p)) for p in files]
         sources.extend(bundled_assets(pkg, root))
+        # These permissively licensed routines have their own source-level notices.
+        conversion_notice = {"image": "src/codecs/jpeg/transform.rs",
+                             "color_quant": "src/lib.rs"}.get(pkg["name"])
+        if conversion_notice:
+            header, end, _ = read_text(root / conversion_notice).partition("*/")
+            if not end or not header.startswith("/*"):
+                raise ValueError(f"Missing conversion license in {conversion_notice}")
+            sources.append((conversion_notice, header[2:].strip()))
         supplemental = supplements.get(title, {}).get("sources", [])
         for source in supplemental:
             path = UPSTREAM / source["file"]
@@ -159,7 +167,7 @@ def catalog(packages):
             lines.append(f"  [{ref}] {source}")
         entries.append("\n".join(lines))
     heading = [
-        "NABI VIEW — Third-party software and font notices",
+        "NABI View — Third-party software and font notices",
         "Generated from cargo metadata --locked --offline for all resolved targets.",
         "This inventory also includes platform-specific, build-time and test-only packages.",
         "Numbers beside file names refer to the full texts below.",
@@ -198,8 +206,12 @@ def direct_dependencies(metadata):
         entries.append({"name": pkg["name"], "version": pkg["version"],
                         "license": pkg["license"] or pkg["license_file"],
                         "url": pkg["repository"] or pkg["homepage"] or ""})
-    # Copied packaging helpers are not part of Cargo's graph.
+    # Android Java dependencies and copied packaging helpers are outside Cargo's graph.
     entries.extend([
+        {"name": "AndroidX Core", "version": "1.8.0", "license": "Apache-2.0",
+         "url": "https://developer.android.com/jetpack/androidx/releases/core"},
+        {"name": "AndroidX WindowManager Java", "version": "1.5.1", "license": "Apache-2.0",
+         "url": "https://developer.android.com/jetpack/androidx/releases/window"},
         {"name": "Chromium DMG layout", "version": "", "license": "BSD-3-Clause",
          "url": "https://chromium.googlesource.com/chromium/src/+/main/chrome/installer/mac/"},
         {"name": "ds_store", "version": "", "license": "MIT",

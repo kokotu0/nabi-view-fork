@@ -10,7 +10,7 @@
 extern const char *nabi_mobile_path(int kind);
 extern bool nabi_mobile_import_begin_folder(void);
 extern void nabi_mobile_import_source(const char *, const char *);
-extern bool nabi_mobile_import_deferred(const char *, const char *, uint64_t, double, int, double);
+extern bool nabi_mobile_import_deferred(const char *, const char *, uint64_t, double, int, double, const char *);
 extern size_t nabi_mobile_import_requested_name(char *, size_t);
 extern bool nabi_mobile_import_seed(void);
 extern void nabi_mobile_import_finish(void);
@@ -143,7 +143,7 @@ int nabi_photos_read(NSString *token, int fd, uint64_t limit,
 static bool nabi_import_photo_entry(NSDictionary *entry) {
     return nabi_mobile_import_deferred([entry[@"name"] UTF8String], [entry[@"token"] UTF8String],
         0, [entry[@"modified"] doubleValue], [entry[@"resource"] intValue],
-        [entry[@"contentModified"] doubleValue]);
+        [entry[@"contentModified"] doubleValue], [entry[@"token"] UTF8String]);
 }
 
 static void nabi_import_photos(NSString *identifier) {

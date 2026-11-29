@@ -68,7 +68,7 @@ def manifest(identity, version, arch):
     element(package, "Identity", {"Name": identity["name"], "Publisher": identity["publisher"],
                                  "Version": validate_version(version), "ProcessorArchitecture": arch})
     properties = element(package, "Properties")
-    element(properties, "DisplayName", text=identity["display_name"])
+    element(properties, "DisplayName", text="ms-resource:AppName")
     element(properties, "PublisherDisplayName", text=identity["publisher_display_name"])
     element(properties, "Description", text="Local image reader")
     element(properties, "Logo", text="Assets/StoreLogo.png")
@@ -81,7 +81,7 @@ def manifest(identity, version, arch):
     apps = element(package, "Applications")
     app = element(apps, "Application", {"Id": "NabiView", "Executable": "nabi-view.exe",
                                         "EntryPoint": "Windows.FullTrustApplication"})
-    element(app, "uap:VisualElements", {"DisplayName": identity["display_name"],
+    element(app, "uap:VisualElements", {"DisplayName": "ms-resource:AppName",
             "Description": "Local image reader", "BackgroundColor": "transparent",
             "Square150x150Logo": "Assets/Square150x150Logo.png",
             "Square44x44Logo": "Assets/Square44x44Logo.png"})
@@ -92,7 +92,7 @@ def manifest(identity, version, arch):
         extension = element(extensions, "uap:Extension", {"Category": "windows.fileTypeAssociation"})
         association = element(extension, "uap3:FileTypeAssociation", {
             "Name": "nabiview." + name, "Parameters": '\"%1\"'})
-        element(association, "uap:DisplayName", text="NABI VIEW Image")
+        element(association, "uap:DisplayName", text="NABI View Image")
         types = element(association, "uap:SupportedFileTypes")
         for ext in supported_extensions():
             if (ext in preview_types) == preview:
@@ -101,12 +101,38 @@ def manifest(identity, version, arch):
             element(association, "desktop2:ThumbnailHandler", {"Clsid": clsid})
             element(association, "desktop2:DesktopPreviewHandler", {"Clsid": clsid})
     extension = element(extensions, "com:Extension", {"Category": "windows.comServer"})
-    server = element(element(extension, "com:ComServer"), "com:SurrogateServer", {"DisplayName": "NABI VIEW preview"})
+    server = element(element(extension, "com:ComServer"), "com:SurrogateServer", {"DisplayName": "NABI View preview"})
     element(server, "com:Class", {"Id": clsid, "Path": "previews/nabi-shell-preview.dll", "ThreadingModel": "STA"})
     capabilities = element(package, "Capabilities")
     element(capabilities, "rescap:Capability", {"Name": "runFullTrust"})
     ET.indent(package)
     return ET.ElementTree(package)
+
+
+def index_display_names(stage, development):
+    makepri = str(sdk_tool("makepri.exe"))
+    with tempfile.TemporaryDirectory() as temp:
+        work = Path(temp)
+        resources = work / "resources"
+        for entry in json.loads((ROOT / "locales/manifest.json").read_text(encoding="utf-8")):
+            locale = entry["code"]
+            catalog = json.loads((ROOT / "locales" / f"{locale}.json").read_text(encoding="utf-8"))
+            folder = resources / "Strings" / locale
+            folder.mkdir(parents=True)
+            root = ET.Element("root")
+            data = ET.SubElement(root, "data", {"name": "AppName", "xml:space": "preserve"})
+            ET.SubElement(data, "value").text = catalog["app-name"] + (" Dev" if development else "")
+            ET.ElementTree(root).write(folder / "Resources.resw", encoding="utf-8", xml_declaration=True)
+        config = work / "priconfig.xml"
+        subprocess.run([makepri, "createconfig", "/cf", config, "/dq", "en-US"], check=True)
+        tree = ET.parse(config)
+        # Ship all languages in the one MSIX produced by this script.
+        for parent in tree.iter():
+            for packaging in parent.findall("packaging"):
+                parent.remove(packaging)
+        tree.write(config, encoding="utf-8", xml_declaration=True)
+        subprocess.run([makepri, "new", "/pr", resources, "/cf", config, "/mn", stage / "AppxManifest.xml",
+                        "/of", stage / "resources.pri", "/o"], check=True)
 
 
 def sdk_tool(name):
@@ -151,7 +177,7 @@ def main():
     parser.add_argument("--version", help="Four-part Store version; defaults to Cargo version + .0")
     args = parser.parse_args()
     identity = ({"name": "NabiView.Development", "publisher": "CN=NabiView Development",
-                 "publisher_display_name": "NabiView Development", "display_name": "NABI VIEW Dev"}
+                 "publisher_display_name": "NabiView Development", "display_name": "NABI View Dev"}
                 if args.development else json.loads(args.identity.read_text(encoding="utf-8-sig")))
     validate_identity(identity, args.development)
     metadata = json.loads(subprocess.check_output(
@@ -181,6 +207,7 @@ def main():
     for name in ("LICENSE", "THIRD_PARTY.md"):
         shutil.copy2(ROOT / name, stage / name)
     manifest(identity, version, args.arch).write(stage / "AppxManifest.xml", encoding="utf-8", xml_declaration=True)
+    index_display_names(stage, args.development)
     destination = output / f"{identity['name']}_{version}_{args.arch}.msix"
     # Pack into a new location so a failed SDK validation preserves the last good output.
     packed = stage.with_suffix(".msix")

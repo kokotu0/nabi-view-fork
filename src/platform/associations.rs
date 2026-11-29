@@ -19,7 +19,11 @@ impl Associations {
         let (tx, rx) = mpsc::channel();
         self.last_refresh = Some(std::time::Instant::now());
         self.receiver = Some(rx);
+        #[cfg(windows)]
+        let language = crate::i18n::current();
         std::thread::spawn(move || {
+            #[cfg(windows)]
+            crate::i18n::set_language(language);
             let message = extension
                 .map(|ext| connect(&ext).err().unwrap_or_default())
                 .unwrap_or_default();
@@ -158,7 +162,7 @@ fn connect(_: &str) -> Result<(), String> {
             "/t",
             "REG_SZ",
             "/d",
-            "NABI VIEW",
+            crate::i18n::tr("app-name"),
             "/f",
         ],
     )?;
@@ -184,7 +188,7 @@ fn connect(_: &str) -> Result<(), String> {
             "add",
             "HKCU\\Software\\RegisteredApplications",
             "/v",
-            "NABI VIEW",
+            "NABI View",
             "/t",
             "REG_SZ",
             "/d",
@@ -192,7 +196,7 @@ fn connect(_: &str) -> Result<(), String> {
             "/f",
         ],
     )?;
-    open_default_apps("ms-settings:defaultapps?registeredAppUser=NABI%20VIEW")
+    open_default_apps("ms-settings:defaultapps?registeredAppUser=NABI%20View")
 }
 
 #[cfg(windows)]
@@ -273,7 +277,7 @@ fn is_default(ext: &str) -> Option<bool> {
     if !out.status.success() {
         return None;
     }
-    Some(String::from_utf8_lossy(&out.stdout).trim() == "dev.nabi.NabiView.desktop")
+    Some(String::from_utf8_lossy(&out.stdout).trim() == "saro.nabi.view.desktop")
 }
 #[cfg(target_os = "linux")]
 fn connect(ext: &str) -> Result<(), String> {
@@ -297,7 +301,7 @@ fn connect(ext: &str) -> Result<(), String> {
         .join("icons/hicolor/256x256/apps");
     std::fs::create_dir_all(&icons).map_err(|e| e.to_string())?;
     std::fs::write(
-        icons.join("dev.nabi.NabiView.png"),
+        icons.join("saro.nabi.view.png"),
         include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/assets/icons/png/nabi-icon-256.png"
@@ -310,10 +314,22 @@ fn connect(ext: &str) -> Result<(), String> {
         .filter(|x| !x.is_empty())
         .collect::<Vec<_>>()
         .join(";");
-    std::fs::write(dir.join("dev.nabi.NabiView.desktop"),format!("[Desktop Entry]\nType=Application\nName=NABI VIEW\nIcon=dev.nabi.NabiView\nExec=\"{escaped}\" %f\nMimeType={types};\nTerminal=false\n")).map_err(|e|e.to_string())?;
+    let template = include_str!("../../platforms/linux/saro.nabi.view.desktop");
+    let mut desktop = String::new();
+    for line in template.lines() {
+        if line.starts_with("Exec=") {
+            desktop.push_str(&format!("Exec=\"{escaped}\" %f"));
+        } else if line.starts_with("MimeType=") {
+            desktop.push_str(&format!("MimeType={types};"));
+        } else {
+            desktop.push_str(line);
+        }
+        desktop.push('\n');
+    }
+    std::fs::write(dir.join("saro.nabi.view.desktop"), desktop).map_err(|e| e.to_string())?;
     run(
         "xdg-mime",
-        &["default", "dev.nabi.NabiView.desktop", mime(ext)],
+        &["default", "saro.nabi.view.desktop", mime(ext)],
     )
 }
 #[cfg(target_os = "macos")]

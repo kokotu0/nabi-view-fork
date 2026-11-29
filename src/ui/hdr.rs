@@ -2,24 +2,25 @@
 //! when the current display cannot present extended luminance.
 use crate::core::media::color::HdrImage;
 use eframe::{egui, egui_wgpu::RenderState, wgpu};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub(crate) struct Texture {
     id: egui::TextureId,
     bytes: usize,
     state: RenderState,
+    display: Arc<Mutex<(f32, f32)>>,
     texture: wgpu::Texture,
     source: HdrImage,
     range: Mutex<(f32, f32)>,
 }
 impl Texture {
-    pub fn new(state: &RenderState, image: HdrImage) -> Option<Self> {
-        if state.target_format != wgpu::TextureFormat::Rgba16Float
-            || state.target_color_space != wgpu::SurfaceColorSpace::ExtendedSrgbLinear
-        {
+    pub fn new(display: &Display, image: HdrImage) -> Option<Self> {
+        let state = &display.state;
+        if !extended_surface(state) {
             return None;
         }
-        let (headroom, scale) = display_range(state);
+        let (headroom, scale) = *display.content_range.lock().unwrap();
         let [w, h] = image.size;
         if w == 0
             || h == 0
@@ -55,6 +56,7 @@ impl Texture {
             id,
             bytes: w * h * 24,
             state: state.clone(),
+            display: Arc::clone(&display.content_range),
             texture,
             source: image,
             range: Mutex::new((headroom, scale)),
@@ -63,7 +65,7 @@ impl Texture {
     /// Refresh retained linear pixels when the window moves between SDR/HDR
     /// displays or available EDR headroom changes. Call before selecting id().
     pub fn active(&self) -> bool {
-        let current = display_range(&self.state);
+        let current = *self.display.lock().unwrap();
         if current.0 <= 1. {
             return false;
         }
@@ -172,52 +174,143 @@ fn half_pixels_into(rgba: &[f32], headroom: f32, scale: f32, out: &mut Vec<u8>) 
     }
 }
 
-/// Update display reference white even when the current picture is SDR.
-/// Call on the UI thread before egui paints the frame.
-pub(crate) fn configure_display(state: &RenderState) {
-    let _ = display_range(state);
+/// Headroom, content scale and UI reference white, all for this window's output.
+type Range = (f32, f32, f32);
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+const SDR: Range = (1., 1., 1.);
+
+pub(crate) struct Display {
+    pub state: RenderState,
+    // Textures use the same sample as the renderer for the entire frame.
+    content_range: Arc<Mutex<(f32, f32)>>,
+    #[cfg(any(windows, target_os = "linux"))]
+    monitor: Option<OutputMonitor>,
+    #[cfg(not(any(windows, target_os = "linux")))]
+    sampled: Option<std::time::Instant>,
 }
 
-fn display_range(state: &RenderState) -> (f32, f32) {
-    use std::{
-        collections::HashMap,
-        sync::OnceLock,
-        time::{Duration, Instant},
-    };
-    // The render state belongs to the window. Never reuse another window's monitor result.
-    static RANGES: OnceLock<Mutex<HashMap<usize, (Instant, (f32, f32, f32))>>> = OnceLock::new();
-    let key = std::sync::Arc::as_ptr(&state.native_window) as usize;
-    let mut ranges = RANGES.get_or_init(Default::default).lock().unwrap();
-    if ranges.len() > 64 {
-        ranges.clear();
+impl Display {
+    pub fn new(state: RenderState, _ctx: &egui::Context) -> Self {
+        Self {
+            #[cfg(any(windows, target_os = "linux"))]
+            monitor: OutputMonitor::new(&state, _ctx),
+            #[cfg(not(any(windows, target_os = "linux")))]
+            sampled: None,
+            state,
+            content_range: Arc::new(Mutex::new((1., 1.))),
+        }
     }
-    let cached = ranges
-        .entry(key)
-        .or_insert((Instant::now() - Duration::from_secs(1), (1., 1., 1.)));
-    if cached.0.elapsed() > Duration::from_millis(500) {
-        *cached = (Instant::now(), query_display_range(state));
+
+    pub fn configure(&mut self) {
+        if !extended_surface(&self.state) {
+            return;
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        let (headroom, scale, white) = self
+            .monitor
+            .as_ref()
+            .map_or(SDR, |monitor| *monitor.latest.lock().unwrap());
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let (headroom, scale, white) = {
+            use std::time::Instant;
+            if self
+                .sampled
+                .is_some_and(|last| last.elapsed() < Duration::from_millis(500))
+            {
+                return;
+            }
+            self.sampled = Some(Instant::now());
+            query_display_range(&self.state)
+        };
+        *self.content_range.lock().unwrap() = (headroom, scale);
+        self.state.renderer.write().set_output_white_scale(white);
     }
-    let (headroom, content_scale, white) = cached.1;
-    state.renderer.write().set_output_white_scale(
-        if state.target_format == wgpu::TextureFormat::Rgba16Float
-            && state.target_color_space == wgpu::SurfaceColorSpace::ExtendedSrgbLinear
-        {
-            white
-        } else {
-            1.
-        },
-    );
-    (headroom, content_scale)
 }
 
-/// (headroom for 203-nit-normalized content, texture scale before shader,
-/// output white scale in the final linear framebuffer).
-fn query_display_range(state: &RenderState) -> (f32, f32, f32) {
-    if state.target_format != wgpu::TextureFormat::Rgba16Float
-        || state.target_color_space != wgpu::SurfaceColorSpace::ExtendedSrgbLinear
-    {
-        return (1., 1., 1.);
+fn extended_surface(state: &RenderState) -> bool {
+    state.target_format == wgpu::TextureFormat::Rgba16Float
+        && state.target_color_space == wgpu::SurfaceColorSpace::ExtendedSrgbLinear
+}
+
+// On these platforms the OS can adjust SDR reference white even for a static UI.
+// Probe off the rendering thread and wake the window only when the output changes.
+#[cfg(any(windows, target_os = "linux"))]
+struct OutputMonitor {
+    latest: Arc<Mutex<Range>>,
+    _stop: std::sync::mpsc::Sender<()>,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl OutputMonitor {
+    fn new(state: &RenderState, ctx: &egui::Context) -> Option<Self> {
+        use std::sync::mpsc;
+        use wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+
+        if !extended_surface(state) {
+            return None;
+        }
+        let weak = state.native_window.read().clone()?;
+        let window = weak.upgrade()?;
+        let handle = window.window_handle().ok()?;
+        #[cfg(windows)]
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return None;
+        };
+        #[cfg(windows)]
+        let hwnd = handle.hwnd;
+        #[cfg(target_os = "linux")]
+        if !matches!(handle.as_raw(), RawWindowHandle::Wayland(_)) {
+            return None;
+        }
+
+        let latest = Arc::new(Mutex::new(SDR));
+        let sample = Arc::clone(&latest);
+        let ctx = ctx.clone();
+        let (stop, wait) = mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("display-luminance".into())
+            .spawn(move || {
+                // Obtain the Win32 handle on the UI thread; keep its window alive during each read.
+                while let Some(window) = weak.upgrade() {
+                    #[cfg(windows)]
+                    let range = super::hdr_windows::display_range_for_window(
+                        windows::Win32::Foundation::HWND(hwnd.get() as *mut std::ffi::c_void),
+                    );
+                    #[cfg(target_os = "linux")]
+                    let range = window
+                        .current_monitor()
+                        .and_then(|m| m.name())
+                        .and_then(|name| super::hdr_wayland::display_range(&name));
+                    let next = range.map_or(SDR, |(headroom, white)| {
+                        (headroom, (203. / 80.) / white, white)
+                    });
+                    let changed = {
+                        let mut previous = sample.lock().unwrap();
+                        let changed = *previous != next;
+                        *previous = next;
+                        changed
+                    };
+                    if changed {
+                        ctx.request_repaint();
+                    }
+                    drop(window);
+                    if wait.recv_timeout(Duration::from_secs(2))
+                        != Err(mpsc::RecvTimeoutError::Timeout)
+                    {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            latest,
+            _stop: stop,
+        })
     }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn query_display_range(state: &RenderState) -> Range {
     let window = state
         .native_window
         .read()
@@ -231,45 +324,11 @@ fn query_display_range(state: &RenderState) -> (f32, f32, f32) {
             1.,
         )
     }
-    #[cfg(target_os = "windows")]
-    {
-        use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
-        let handle = window
-            .as_ref()
-            .and_then(|w| w.window_handle().ok())
-            .and_then(|h| match h.as_raw() {
-                RawWindowHandle::Win32(h) => Some(windows::Win32::Foundation::HWND(
-                    h.hwnd.get() as *mut std::ffi::c_void
-                )),
-                _ => None,
-            });
-        let range = handle
-            .and_then(super::hdr_windows::display_range_for_window)
-            .or_else(super::hdr_windows::display_range);
-        range.map_or((1., 1., 1.), |(headroom, white)| {
-            (headroom, (203. / 80.) / white, white)
-        })
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
-        let is_wayland = window
-            .as_ref()
-            .and_then(|w| w.window_handle().ok())
-            .is_some_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_)));
-        let range = is_wayland
-            .then(|| window.as_ref()?.current_monitor()?.name())
-            .flatten()
-            .and_then(|name| super::hdr_wayland::display_range(&name));
-        range.map_or((1., 1., 1.), |(headroom, white)| {
-            (headroom, (203. / 80.) / white, white)
-        })
-    }
     #[cfg(target_os = "android")]
     {
         let _ = window;
         let Some(display) = crate::platform::mobile::hdr_display() else {
-            return (1., 1., 1.);
+            return SDR;
         };
         // Android exposes live ratio, but no public API gives current SDR white
         // in nits. Never derive it by dividing static desiredMax by live ratio.
@@ -285,13 +344,7 @@ fn query_display_range(state: &RenderState) -> (f32, f32, f32) {
             (headroom, 1., 203. / 80.)
         }
     }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "windows",
-        target_os = "linux",
-        target_os = "android"
-    )))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
     {
         let _ = window;
         (1., 1., 1.)

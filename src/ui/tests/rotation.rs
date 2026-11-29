@@ -47,7 +47,7 @@ fn rotation_and_screen_flips_follow_each_command_without_changing_source_pixels(
         });
     let mut window = TestWindow::sample_with_settings(&settings);
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::H));
     let path = window
         ._images
@@ -122,7 +122,7 @@ fn rotation_and_screen_flips_follow_each_command_without_changing_source_pixels(
         Ok(store),
     );
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     assert_eq!(canvas_corners(&window), vec![expected]);
 }
 
@@ -131,7 +131,7 @@ fn mobile_transform_defaults_and_both_rotation_menu_commands_work() {
     let _phone = PhonePreview::enter();
     let mut window = TestWindow::sample();
     window.screen_size = egui::vec2(1200., 1000.);
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     for key in [Key::R, Key::T, Key::Y] {
         window.draw(Some(key));
     }
@@ -169,7 +169,7 @@ fn rotated_spread_keeps_each_page_fitted_and_thumbnails_upright() {
     let mut window = TestWindow::sample();
     window.screen_size = egui::vec2(1280., 760.);
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(Some(Key::CloseBracket));
     window.draw(Some(Key::R));
     let expected = [

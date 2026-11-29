@@ -112,10 +112,11 @@ impl Viewer {
                     .inner_margin(12)
                     .show(ui, |ui| {
                         forms::style(ui);
+                        ui.spacing_mut().icon_spacing += 4.;
                         ui.set_min_size(ctx.viewport_rect().size() - egui::vec2(24., 24.));
                         ui.set_max_size(ctx.viewport_rect().size() - egui::vec2(24., 24.));
                         crate::ui::direction::horizontal(ui, |ui| {
-                            ui.heading(tr("settings"));
+                            chrome_icons::heading(ui, "settings", RichText::new(tr("settings")));
                             ui.with_layout(crate::ui::direction::trailing(), |ui| {
                                 if forms::icon(ui, "settings-close", "back-to-viewer").clicked() {
                                     open = false;
@@ -192,14 +193,17 @@ impl Viewer {
                                         let selected = section == index;
                                         let label = RichText::new(tr(section_title(index, mobile)))
                                             .color(if selected { ACCENT } else { MUTED });
-                                        if ui
-                                            .add_sized(
-                                                [ui.available_width(), forms::height().max(38.)],
-                                                egui::Button::selectable(selected, label),
-                                            )
-                                            .clicked()
-                                            && !selected
-                                        {
+                                        let response = ui.add_sized(
+                                            [ui.available_width(), forms::height().max(38.)],
+                                            egui::Button::selectable(selected, label),
+                                        );
+                                        if selected {
+                                            selection_mark(ui.painter(), response.rect);
+                                        }
+                                        if response.has_focus() {
+                                            focus_ring(ui.painter(), response.rect);
+                                        }
+                                        if response.clicked() && !selected {
                                             section = index;
                                             self.close_shortcut_editing();
                                         }
@@ -255,7 +259,7 @@ impl Viewer {
     fn about_settings(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.image((self.app_icon.id(), egui::vec2(40., 40.)));
-            ui.label(RichText::new("NABI VIEW").size(24.).strong());
+            ui.label(RichText::new(tr("app-name")).size(24.).strong());
         });
         ui.add_space(4.);
         ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
@@ -267,7 +271,7 @@ impl Viewer {
         ui.add_space(12.);
         ui.separator();
         ui.add_space(8.);
-        ui.heading(tr("open-source-licenses"));
+        settings_heading(ui, "single", "open-source-licenses");
         ui.checkbox(&mut self.show_full_notices, tr("show-full-license-texts"));
         ui.add_space(12.);
         if !self.show_full_notices {
@@ -276,7 +280,7 @@ impl Viewer {
                 .scroll_source(scroll_source(crate::app::is_mobile()))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.label("NABI VIEW · MIT");
+                    ui.label(format!("{} · MIT", tr("app-name")));
                     ui.add_space(8.);
                     for entry in crate::app::licenses::direct_dependencies() {
                         ui.horizontal_wrapped(|ui| {
@@ -649,7 +653,7 @@ impl Viewer {
 
         if !crate::app::is_mobile() {
             ui.add_space(12.);
-            ui.heading(tr("recent"));
+            settings_heading(ui, "folder", "recent");
             self.history_settings(ui, ctx);
             self.move_history_settings(ui);
             ui.add_space(10.);
@@ -968,7 +972,7 @@ impl Viewer {
             });
         }
         ui.add_space(10.);
-        egui::Frame::NONE.fill(Color32::BLACK).show(ui, |ui| {
+        egui::Frame::NONE.fill(BAR).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(34.);
             ui.spacing_mut().item_spacing.y = 0.;
@@ -1033,12 +1037,14 @@ impl Viewer {
                     ui.painter().rect_filled(
                         rect,
                         0.,
-                        if selected {
-                            Color32::from_rgb(29, 39, 23)
-                        } else {
-                            Color32::from_gray(28)
-                        },
+                        if selected { SELECTION_FILL } else { HOVER },
                     );
+                }
+                if selected {
+                    selection_mark(ui.painter(), rect);
+                }
+                if response.has_focus() {
+                    focus_ring(ui.painter(), rect);
                 }
                 ui.painter().line_segment(
                     [rect.left_bottom(), rect.right_bottom()],
@@ -1122,28 +1128,16 @@ impl Viewer {
         if !self.shortcut_reset_prompt {
             return;
         }
-        let mut reset = false;
-        let mut cancel = false;
-        let response = egui::Modal::new(egui::Id::unique("shortcut-reset-confirmation"))
-            .frame(
-                egui::Frame::NONE
-                    .fill(Color32::BLACK)
-                    .inner_margin(18)
-                    .corner_radius(4.),
-            )
-            .show(ctx, |ui| {
-                forms::style(ui);
-                ui.set_max_width((ctx.viewport_rect().width() - 64.).clamp(240., 420.));
-                ui.heading(tr("reset-shortcuts-confirm"));
-                ui.add_space(8.);
-                ui.label(tr("reset-shortcuts-warning"));
-                ui.add_space(16.);
-                ui.horizontal_wrapped(|ui| {
-                    cancel = forms::button(ui, tr("cancel")).clicked();
-                    reset = forms::button(ui, tr("restore-default")).clicked();
-                });
-            });
-        if reset {
+        let Some(accept) = confirmation::show(
+            ctx,
+            "shortcut-reset-confirmation",
+            "reset-shortcuts-confirm",
+            Some("reset-shortcuts-warning"),
+            "restore-default",
+        ) else {
+            return;
+        };
+        if accept {
             match self.reset_shortcuts() {
                 Ok(()) => self.close_shortcut_editing(),
                 Err(error) => {
@@ -1151,7 +1145,7 @@ impl Viewer {
                     self.shortcut_reset_prompt = false;
                 }
             }
-        } else if cancel || response.should_close() {
+        } else {
             self.shortcut_reset_prompt = false;
         }
     }
@@ -1282,7 +1276,7 @@ impl Viewer {
     }
 
     fn data_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.heading(tr("settings"));
+        settings_heading(ui, "settings", "settings");
         settings_hint(ui, "includes-preferences-and-shortcuts");
         settings_row(ui, tr("export-settings"), 160., |ui| {
             if forms::button(ui, tr("export-json-dialog")).clicked() {
@@ -1297,7 +1291,7 @@ impl Viewer {
         self.reset_row(ui, ResetScope::Settings, "reset-settings");
 
         ui.add_space(12.);
-        ui.heading(tr("data"));
+        settings_heading(ui, "folder", "data");
         settings_hint(
             ui,
             "includes-recent-folders-recent-move-destinations-and-window-size",
@@ -1305,7 +1299,7 @@ impl Viewer {
         self.reset_row(ui, ResetScope::Data, "reset-data");
 
         ui.add_space(12.);
-        ui.heading(tr("reset-everything"));
+        settings_heading(ui, "undo-trash", "reset-everything");
         settings_hint(ui, "restores-settings-to-defaults-and-deletes-data");
         self.reset_row(ui, ResetScope::Everything, "reset-everything");
     }
@@ -1324,34 +1318,18 @@ impl Viewer {
         let Some(scope) = self.reset_prompt else {
             return;
         };
-        let mut reset = false;
-        let mut cancel = false;
-        let response = egui::Modal::new(egui::Id::unique("reset-confirmation"))
-            .frame(
-                egui::Frame::NONE
-                    .fill(Color32::BLACK)
-                    .inner_margin(18)
-                    .corner_radius(4.),
-            )
-            .show(ctx, |ui| {
-                forms::style(ui);
-                ui.set_max_width((ctx.viewport_rect().width() - 64.).clamp(240., 420.));
-                ui.heading(tr(scope.confirm()));
-                ui.add_space(8.);
-                ui.label(tr(scope.warning()));
-                ui.add_space(16.);
-                ui.horizontal_wrapped(|ui| {
-                    cancel = forms::button(ui, tr("cancel")).clicked();
-                    reset = forms::button(ui, tr("reset")).clicked();
-                });
-            });
-        if reset {
-            self.reset_prompt = None;
-            if let Err(error) = self.reset(scope) {
-                self.last_error = error;
-            }
-        } else if cancel || response.should_close() {
-            self.reset_prompt = None;
+        let Some(accept) = confirmation::show(
+            ctx,
+            "reset-confirmation",
+            scope.confirm(),
+            Some(scope.warning()),
+            "reset",
+        ) else {
+            return;
+        };
+        self.reset_prompt = None;
+        if accept && let Err(error) = self.reset(scope) {
+            self.last_error = error;
         }
     }
 
@@ -1439,6 +1417,12 @@ fn gesture_row(
                     ui.selectable_value(value, (*id).to_owned(), text);
                 }
             });
+    });
+}
+
+fn settings_heading(ui: &mut egui::Ui, icon: &str, title: &str) {
+    crate::ui::direction::horizontal(ui, |ui| {
+        chrome_icons::heading(ui, icon, RichText::new(tr(title)));
     });
 }
 

@@ -1,6 +1,6 @@
 # Third-party notices
 
-NABI VIEW's original code is licensed under the MIT License in `LICENSE`.
+NABI View's original code is licensed under the MIT License in `LICENSE`.
 Dependencies, bundled fonts and vendored code retain their own licenses and
 copyright notices; the project's MIT license does not replace those terms.
 
@@ -23,10 +23,20 @@ including the MPL license, is available from:
 
 Recipients retain their MPL-2.0 rights to this component. Changes to its covered
 files must remain available under MPL-2.0. This does not change the license of
-NABI VIEW's separate original source files.
+NABI View's separate original source files.
+
+## Image conversion
+
+This software is based in part on the work of the Independent JPEG Group.
+The JPEG encoder uses a Rust translation of the IJG forward DCT. GIF palette
+quantization uses NeuQuant by Anthony Dekker. The corresponding source notices
+are included in the bundled third-party notices.
 
 ## Bundled components
 
+- Android uses Jetpack WindowManager to receive fold and hinge changes. The
+  Android package's offline notices include the resolved Java dependencies
+  and license in `licenses/android-window.txt`.
 - MIT, Apache-2.0, BSD, ISC, Zlib, Boost and Unicode components retain their
   copyright and license notices. For alternative-license declarations (`OR`),
   MIT is used where available; `zune-inflate` uses its Zlib option. Multiple
@@ -40,7 +50,7 @@ NABI VIEW's separate original source files.
 - The default egui fonts retain OFL-1.1, Ubuntu Font Licence 1.0, MIT and the
   Hack font's accompanying terms and attribution. The font licenses do not
   replace the application's MIT license. System fonts are read from the
-  installed operating system and are not redistributed by NABI VIEW.
+  installed operating system and are not redistributed by NABI View.
 - `vendor/epaint` and `vendor/egui-wgpu` contain the patched 0.37.0 upstream
   crates and retain their original MIT/Apache-2.0 licenses. They remain third-party
   code even though workspace membership enables their regression tests.

@@ -107,7 +107,7 @@ fn rtl_recent_rows_mirror_their_controls_and_remove_only_history() {
     };
     let mut window = TestWindow::sample_with_settings(&settings);
     window.reveal_controls();
-    window.wait_for("1 / 5");
+    window.wait_for("(1/5)");
     window.draw(None);
     let dir = window
         ._images
@@ -122,13 +122,14 @@ fn rtl_recent_rows_mirror_their_controls_and_remove_only_history() {
         .ctx
         .read_response(egui::Id::unique(("titlebar", "menu")))
         .unwrap();
+    assert!(window.titlebar_icon("open").rect.right() <= menu.rect.left());
     window.click(menu.rect.center());
     for _ in 0..3 {
         window.draw(None);
     }
     let recent = window
         .ctx
-        .read_response(egui::Id::unique(("menu-command", "recent")))
+        .read_response(egui::Id::unique(("menu-command", "open")))
         .unwrap();
     window.click(recent.rect.center());
     for _ in 0..3 {
