@@ -532,7 +532,7 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
         .paint
         .iter()
         .find_map(|s| match &s.shape {
-            Shape::Text(t) if t.galley.job.text == "01 Alpine Light.png" && t.pos.y < 47. => {
+            Shape::Text(t) if t.galley.job.text == "(1/5) 01 Alpine Light.png" && t.pos.y < 47. => {
                 Some(t.visual_bounding_rect())
             }
             _ => None,
@@ -559,7 +559,7 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
     };
     assert!(!has_separator(0., spread.left()));
     assert!(has_separator(spread.right(), random.left()));
-    assert!(window.label_position("(1/5)").x < filename.left());
+    assert!((filename.center().y - rects[0].center().y).abs() <= 1.);
     assert!(
         window.icon_has_stroke("spread", Color32::from_rgb(166, 175, 180)),
         "Inactive spread icon is not muted"

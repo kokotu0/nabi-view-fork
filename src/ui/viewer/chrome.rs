@@ -200,20 +200,17 @@ impl Viewer {
                                         |ui| {
                                             ui.set_min_width(title_width);
                                             ui.set_max_width(title_width);
-                                            let font = egui::TextStyle::Body.resolve(ui.style());
-                                            ui.spacing_mut().item_spacing.x =
-                                                ui.fonts_mut(|fonts| fonts.glyph_width(&font, ' '));
-                                            let center_y = ui.max_rect().center().y;
-                                            let counter = self.page_counter();
-                                            title_label(
-                                                ui,
-                                                egui::Label::new(counter.as_str()),
-                                                center_y,
-                                            );
                                             let text = if limited {
                                                 tr("ios-photo-access-limited")
                                             } else {
                                                 &filename
+                                            };
+                                            let counter = self.page_counter();
+                                            let caption = if rtl {
+                                                // Keep the counter at the leading edge even for Latin filenames.
+                                                format!("\u{200f}\u{2066}{counter}\u{2069} \u{2068}{text}\u{2069}")
+                                            } else {
+                                                format!("{counter} {text}")
                                             };
                                             let sense = if limited {
                                                 egui::Sense::click()
@@ -222,8 +219,8 @@ impl Viewer {
                                             };
                                             title_label(
                                                 ui,
-                                                egui::Label::new(text).sense(sense),
-                                                center_y,
+                                                egui::Label::new(caption).sense(sense),
+                                                ui.max_rect().center().y,
                                             )
                                         },
                                     )

@@ -185,7 +185,7 @@ fn run_mobile(options: eframe::NativeOptions) -> eframe::Result {
     crate::platform::fonts::prepare();
     let store = mobile::store();
     eframe::run_native(
-        "NABI View",
+        crate::i18n::tr("app-name"),
         options,
         Box::new(move |cc| {
             mobile::set_context(cc.egui_ctx.clone());

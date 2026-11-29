@@ -1339,10 +1339,8 @@ fn landscape_title_shows_large_spread_before_filename() {
         assert!(matches.next().is_none());
         rect
     };
-    let pages = label("(9999–10000/10000)");
-    let filename = label("9999.png");
-    assert!(pages.bottom() <= TOP_BAR_HEIGHT);
-    assert!(pages.right() < filename.left());
+    let title = label("(9999–10000/10000) 9999.png");
+    assert!(title.bottom() <= TOP_BAR_HEIGHT);
 }
 
 #[test]
@@ -1351,9 +1349,15 @@ fn top_chrome_centers_visible_page_number_and_multilingual_filename() {
     crate::platform::fonts::install(&ctx);
     for (width, mobile, scale) in [(1080., false, 1.), (390., true, 2.), (744., true, 3.)] {
         crate::ui::mobile::set_preview(mobile);
-        for filename in ["한글 사진.jpg", "Mixed_제목_02.png", "صورة.png"] {
+        for filename in [
+            "Alpine Light.png",
+            "한글 사진.jpg",
+            "Mixed_제목_02.png",
+            "صورة.png",
+        ] {
             app.files = vec![PathBuf::from(filename)];
-            let mut centers = None;
+            let caption = format!("(1/1) {filename}");
+            let mut center = None;
             for _ in 0..3 {
                 let mut input = egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(
@@ -1368,20 +1372,18 @@ fn top_chrome_centers_visible_page_number_and_multilingual_filename() {
                     .unwrap()
                     .native_pixels_per_point = Some(scale);
                 let output = ctx.run_pass(input, |ctx| app.top(ctx));
-                let center = |value: &str| {
-                    output.shapes.iter().find_map(|s| match &s.shape {
-                        egui::Shape::Text(t) if t.galley.job.text == value => {
-                            Some(t.visual_bounding_rect().center().y)
-                        }
-                        _ => None,
-                    })
-                };
-                centers = center("(1/1)").zip(center(filename));
+                center = output.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == caption => {
+                        assert_eq!(t.galley.rows.len(), 1);
+                        Some(t.visual_bounding_rect().center().y)
+                    }
+                    _ => None,
+                });
             }
-            let (number_y, name_y) = centers.expect("both title labels should be visible");
+            let center = center.expect("counter and filename should share one label");
             assert!(
-                (number_y - name_y).abs() * scale <= 0.51,
-                "{filename} at {scale}x: number center {number_y}, filename center {name_y}"
+                (center - TOP_BAR_HEIGHT / 2.).abs() * scale <= 0.51,
+                "{filename} at {scale}x: title center {center}"
             );
         }
     }

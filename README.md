@@ -9,7 +9,9 @@ A fast, lightweight image viewer built with Rust.
 
 For every release, use the display name in the matching language catalog (the
 `app-name` entry in `locales/<language>.json`) for the installed app and its
-store listing. Use **NABI View** for English and **나비 뷰** for Korean.
+store listing. On iOS, use `app-name-ios` for both iPhone and iPad, including
+the App Store product page (**NABI View Mobile** in English and **나비 뷰 모바일**
+in Korean). macOS uses `app-name` (**NABI View** and **나비 뷰**, respectively).
 
 ## License
 

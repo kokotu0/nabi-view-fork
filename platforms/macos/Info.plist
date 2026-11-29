@@ -7,7 +7,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleIdentifier</key>
-	<string>saro.nabi.view</string>
+	<string>saro.nabi.NabiView</string>
 	<key>CFBundleDisplayName</key>
 	<string>NABI View</string>
 	<key>CFBundleName</key>

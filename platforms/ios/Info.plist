@@ -5,15 +5,15 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>CFBundleDisplayName</key>
-	<string>NABI View</string>
+	<string>NABI View Mobile</string>
 	<key>CFBundleName</key>
-	<string>NABI View</string>
+	<string>NABI View Mobile</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>NABI View can display the photos you allow and delete the photos you select when you confirm.</string>
+	<string>NABI View Mobile can display the photos you allow and delete the photos you select when you confirm.</string>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>CFBundlePackageType</key>

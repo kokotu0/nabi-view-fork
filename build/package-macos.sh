@@ -186,7 +186,7 @@ validate_app() {
         exit 1
     }
     app_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$1/Contents/Info.plist")
-    [ "$app_id" = saro.nabi.view ] || { echo "Unexpected bundle at $1" >&2; exit 1; }
+    [ "$app_id" = saro.nabi.NabiView ] || { echo "Unexpected bundle at $1" >&2; exit 1; }
     codesign --verify --strict "$1"
     "$python" build/check-apple-apis.py "$1"
 }
@@ -317,7 +317,7 @@ if [ "$dmg_only" = false ]; then
     if [ -e "$output" ]; then
         # Replace only a previous bundle generated at our output path.
         old_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$output/Contents/Info.plist")
-        [ "$old_id" = saro.nabi.view ] || [ "$old_id" = dev.nabi.NabiView ] || { echo "Unexpected bundle at $output" >&2; exit 1; }
+        [ "$old_id" = saro.nabi.NabiView ] || [ "$old_id" = saro.nabi.view ] || [ "$old_id" = dev.nabi.NabiView ] || { echo "Unexpected bundle at $output" >&2; exit 1; }
     fi
 fi
 # Keep all previous outputs until the entire replacement succeeds. The trap

@@ -1,5 +1,6 @@
 {
   "app-name": "ナビビュー",
+  "app-name-ios": "ナビビューモバイル",
   "settings": "設定",
   "open-images": "画像を開く",
   "prevent-display-sleep": "ディスプレイのスリープを防止",

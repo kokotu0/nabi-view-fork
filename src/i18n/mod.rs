@@ -16,7 +16,21 @@ thread_local! { static CURRENT: Cell<usize> = const { Cell::new(0) }; }
 static NATIVE_CURRENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 fn catalog(index: usize) -> &'static BTreeMap<String, String> {
     CATALOGS[index].get_or_init(|| {
-        serde_json::from_str(catalogs::SOURCES[index]).expect("validated locale catalog")
+        let messages: BTreeMap<String, String> =
+            serde_json::from_str(catalogs::SOURCES[index]).expect("validated locale catalog");
+        #[cfg(target_os = "ios")]
+        let messages = {
+            let mut messages = messages;
+            let display_name = messages["app-name"].clone();
+            let mobile_name = messages["app-name-ios"].clone();
+            for (key, text) in &mut messages {
+                if key != "app-name-ios" && text.contains(&display_name) {
+                    *text = text.replace(&display_name, &mobile_name);
+                }
+            }
+            messages
+        };
+        messages
     })
 }
 pub fn current() -> Language {

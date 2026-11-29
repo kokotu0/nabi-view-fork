@@ -1,5 +1,6 @@
 {
   "app-name": "나비 뷰",
+  "app-name-ios": "나비 뷰 모바일",
   "settings": "설정",
   "open-images": "이미지 열기",
   "prevent-display-sleep": "화면 자동 꺼짐 방지",

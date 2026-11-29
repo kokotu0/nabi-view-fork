@@ -33,7 +33,7 @@ done
 case "$target" in universal|aarch64-apple-darwin|x86_64-apple-darwin) ;; *) fail 'Unsupported target.' ;; esac
 if [ "$signing" = signed ]; then
     : "${NABI_APPLE_TEAM_ID:?Set Apple team ID}"
-    [ "${NABI_MACOS_BUNDLE_ID:-}" = saro.nabi.view ] || fail 'Set NABI_MACOS_BUNDLE_ID to saro.nabi.view for this app.'
+    [ "${NABI_MACOS_BUNDLE_ID:-}" = saro.nabi.NabiView ] || fail 'Set NABI_MACOS_BUNDLE_ID to saro.nabi.NabiView for this app.'
     : "${NABI_BUILD_NUMBER:?Set new Store build number}"
     : "${NABI_MACOS_PROFILE:?Set Mac App Store provisioning profile path}"
     : "${NABI_MACOS_THUMBNAIL_PROFILE:?Set Mac thumbnail extension provisioning profile path}"
@@ -76,7 +76,7 @@ python3 - "$app/Contents/Info.plist" <<'PY'
 import os, pathlib, plistlib, re, sys
 path = pathlib.Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
-info["CFBundleIdentifier"] = os.environ.get("NABI_MACOS_BUNDLE_ID", "saro.nabi.view")
+info["CFBundleIdentifier"] = os.environ.get("NABI_MACOS_BUNDLE_ID", "saro.nabi.NabiView")
 info["CFBundleShortVersionString"] = re.search(r'^version = "([^"]+)"', pathlib.Path("Cargo.toml").read_text(), re.M)[1]
 info["CFBundleVersion"] = os.environ.get("NABI_BUILD_NUMBER", "1")
 info["LSApplicationCategoryType"] = "public.app-category.photography"

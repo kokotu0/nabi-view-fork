@@ -43,7 +43,7 @@ def macos(app, target, no_build):
     version = next(item["version"] for item in version if item["name"] == "nabi-view")
     app.mkdir(parents=True, exist_ok=True)
     info_path = app / "Contents/Info.plist"
-    info = plistlib.loads(info_path.read_bytes()) if info_path.exists() else {"CFBundleIdentifier": "saro.nabi.view"}
+    info = plistlib.loads(info_path.read_bytes()) if info_path.exists() else {"CFBundleIdentifier": "saro.nabi.NabiView"}
     declarations = [{"UTTypeIdentifier": uti, "UTTypeDescription": label,
                      "UTTypeConformsTo": ["public.image"],
                      "UTTypeTagSpecification": {"public.filename-extension": extensions, "public.mime-type": mime}}

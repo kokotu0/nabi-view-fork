@@ -118,9 +118,10 @@ def apple_resources(destination, ios):
         directory.mkdir(parents=True, exist_ok=True)
         # A strings table is a property-list dictionary; XML preserves every
         # script without hand-escaped Objective-C string literals.
-        values = dict.fromkeys(('CFBundleDisplayName', 'CFBundleName'), catalog['app-name'])
+        values = dict.fromkeys(('CFBundleDisplayName', 'CFBundleName'), catalog['app-name-ios' if ios else 'app-name'])
         if ios:
-            values['NSPhotoLibraryUsageDescription'] = catalog['photo-access-purpose']
+            values['NSPhotoLibraryUsageDescription'] = catalog['photo-access-purpose'].replace(
+                catalog['app-name'], catalog['app-name-ios'])
         (directory / 'InfoPlist.strings').write_bytes(plistlib.dumps(values))
 
 

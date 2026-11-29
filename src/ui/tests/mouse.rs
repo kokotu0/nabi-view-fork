@@ -469,7 +469,7 @@ fn titlebar_double_click_toggles_maximize_and_minimize_button_handles_its_own_cl
     use egui::ViewportCommand::{Close, Fullscreen, Maximized, Minimized, StartDrag};
 
     let mut window = viewer(MouseSettings::default());
-    let filename = window.label_position("01 Alpine Light.png");
+    let filename = window.label_position("(1/5) 01 Alpine Light.png");
     let blank = egui::pos2(window.screen_size.x / 2., filename.y);
     let minimize = window.titlebar_icon("minimize").rect.center();
     for (position, maximized, clicks, expected) in [
