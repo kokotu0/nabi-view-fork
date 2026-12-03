@@ -142,8 +142,24 @@ fn default_double_tap_enters_and_leaves_fullscreen() {
     let center = egui::pos2(195., 400.);
     for visible in [false, true] {
         window.time += 1.;
-        window.click(center);
-        window.click(center);
+        for id in [1, 2] {
+            window.draw_events(
+                vec![
+                    touch(id, egui::TouchPhase::Start, center),
+                    Event::PointerMoved(center),
+                    pointer_button(center, true),
+                ],
+                egui::Modifiers::NONE,
+            );
+            window.draw_events(
+                vec![
+                    touch(id, egui::TouchPhase::End, center),
+                    pointer_button(center, false),
+                    Event::PointerGone,
+                ],
+                egui::Modifiers::NONE,
+            );
+        }
         window.draw(None);
         assert_eq!(window.titlebar_visible(), visible);
     }

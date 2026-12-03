@@ -205,6 +205,13 @@ static char nabi_geometry_observation;
                                                   UIViewReservedRegionKind.occlusionRegionKind]) {
             for (UIViewReservedRegion *region in [self reservedRegionsOfKind:kind]) {
                 CGRect rect = [self convertRect:region.frame toView:self.window];
+                // UIKit can reserve a full-height strip for the camera. A
+                // fullscreen photo may draw beneath it; controls avoid it.
+                CGRect windowBounds = self.window.bounds;
+                if (nabi_immersive && [kind isEqual:UIViewReservedRegionKind.occlusionRegionKind] &&
+                    windowBounds.size.width > windowBounds.size.height &&
+                    CGRectGetMinX(rect) >= CGRectGetMaxX(windowBounds) - self.window.safeAreaInsets.right &&
+                    CGRectGetMaxX(rect) >= CGRectGetMaxX(windowBounds)) continue;
                 float edges[] = {CGRectGetMinX(rect) * scale, CGRectGetMinY(rect) * scale,
                                  CGRectGetMaxX(rect) * scale, CGRectGetMaxY(rect) * scale};
                 [bounds appendBytes:edges length:sizeof(edges)];
@@ -487,6 +494,7 @@ void nabi_mobile_set_immersive(bool enabled) {
 #pragma clang diagnostic pop
         UIViewController *controller = nabi_controller(nabi_window(), YES);
         [controller setNeedsUpdateOfHomeIndicatorAutoHidden];
+        [nabi_window_observer setNeedsUpdateConstraints];
     });
 }
 
@@ -534,8 +542,15 @@ void nabi_mobile_share_owned(const unsigned short *text, int length) { nabi_shar
 void nabi_mobile_safe_area(float *out) {
     UIWindow *window = nabi_window();
     nabi_controller(window, YES);
+    UIEdgeInsets systemInsets = window.safeAreaInsets;
     UIEdgeInsets insets = nabi_navigation && window.rootViewController == nabi_navigation
-        ? nabi_navigation.topViewController.view.safeAreaInsets : window.safeAreaInsets;
+        ? nabi_navigation.topViewController.view.safeAreaInsets : systemInsets;
+    // Extend the viewer through the home-indicator margin and, in a wide
+    // window, the right margin. Keep any larger inset imposed by UIKit's
+    // navigation toolbar so its items and our content don't overlap.
+    if (insets.bottom <= systemInsets.bottom) insets.bottom = 0.;
+    CGSize size = window.bounds.size;
+    if (size.width > size.height && insets.right <= systemInsets.right) insets.right = 0.;
     CGFloat scale = window.screen.scale ?: 1.;
     out[0] = insets.top * scale; out[1] = insets.right * scale;
     out[2] = insets.bottom * scale; out[3] = insets.left * scale;

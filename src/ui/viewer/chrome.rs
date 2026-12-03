@@ -394,6 +394,25 @@ impl Viewer {
         let screen = ctx.viewport_rect();
         let layout = self.chrome_layout(screen);
         if layout.side_rails {
+            #[cfg(target_os = "ios")]
+            if let Some(viewport) = self.mobile_viewport
+                && layout.status.right() < viewport.right()
+                && self.reserved_regions.iter().any(|r| {
+                    r.left() >= layout.status.right()
+                        && r.right() >= viewport.right()
+                        && r.top() <= viewport.top()
+                        && r.bottom() >= viewport.bottom()
+                })
+            {
+                // UIKit's right-edge camera strip can inset both the controls
+                // and a modal's viewport. Continue the bar color to the glass.
+                let strip = Rect::from_min_max(
+                    egui::pos2(layout.status.right(), viewport.top()),
+                    viewport.max,
+                );
+                egui::Painter::new(ctx.clone(), egui::LayerId::background(), strip)
+                    .rect_filled(strip, 0., BAR);
+            }
             self.side_status(ctx, layout.status);
             return;
         }
