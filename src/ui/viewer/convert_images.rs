@@ -11,51 +11,8 @@ use std::{
     time::Duration,
 };
 
-#[derive(Clone)]
-enum Destination {
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    Local(PathBuf),
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    Provider(crate::platform::export_folder::Folder),
-}
-impl Destination {
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    fn label(&self) -> String {
-        let Self::Provider(folder) = self;
-        folder.label.clone()
-    }
-    fn temporary(&self) -> io::Result<tempfile::NamedTempFile> {
-        match self {
-            #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            Self::Local(path) => tempfile::NamedTempFile::new_in(path),
-            #[cfg(any(target_os = "ios", target_os = "android"))]
-            Self::Provider(_) => crate::platform::mobile::conversion_temp(),
-        }
-    }
-    fn save(&self, temp: tempfile::NamedTempFile, name: &str, _format: Format) -> io::Result<()> {
-        match self {
-            #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            Self::Local(dir) => temp
-                .persist_noclobber(dir.join(name))
-                .map(|_| ())
-                .map_err(|e| e.error),
-            #[cfg(any(target_os = "ios", target_os = "android"))]
-            Self::Provider(f) => crate::platform::export_folder::store(
-                &f.token,
-                temp.path(),
-                name,
-                &format!(
-                    "image/{}",
-                    if _format == Format::Jpeg {
-                        "jpeg"
-                    } else {
-                        _format.ext()
-                    }
-                ),
-            ),
-        }
-    }
-}
+use super::output_folder::Destination;
+
 #[derive(Clone)]
 struct Entry {
     source: PathBuf,
@@ -615,7 +572,18 @@ impl Dialog {
                             return Err(io::Error::from(io::ErrorKind::Interrupted).into());
                         }
                         temp.as_file().sync_all()?;
-                        match dest.save(temp, &name.name, options.format) {
+                        match dest.save(
+                            temp,
+                            &name.name,
+                            &format!(
+                                "image/{}",
+                                if options.format == Format::Jpeg {
+                                    "jpeg"
+                                } else {
+                                    options.format.ext()
+                                }
+                            ),
+                        ) {
                             Ok(()) => Ok(true),
                             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
                             Err(error) => Err(error.into()),
@@ -809,8 +777,6 @@ impl Viewer {
                 };
                 let body_height = (ui.available_height() - footer_height - forms::GAP).max(1.);
                 let body_bottom = ui.next_widget_position().y + body_height;
-                // Keep the preview heading, column labels and at least one file visible
-                // while allowing the settings to scroll independently on short screens.
                 let preview_min = ui.text_style_height(&egui::TextStyle::Small)
                     + 2. * forms::preview_row_height(ui)
                     + forms::GAP

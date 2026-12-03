@@ -12,9 +12,6 @@ impl Viewer {
             Ok(Some(selection)) => {
                 for access in selection.access {
                     if selection.warning.is_some() {
-                        // A full/unwritable permission registry must not reject
-                        // this selection. Keep its original Powerbox URL in this
-                        // process instead of sending a plain path to a new one.
                         let previous = self.mac_access.take();
                         self.open(access.path.clone());
                         if self.mac_access.is_some() {
@@ -35,7 +32,6 @@ impl Viewer {
         }
     }
     pub(super) fn run(&mut self, id: &str, ctx: &egui::Context) {
-        // Portrait displays always show one page; their layout cannot change.
         if self.files.is_empty()
             && !(self.listing.is_some()
                 && matches!(
@@ -122,6 +118,7 @@ impl Viewer {
             "normalize-names" => self.open_rename_dialog_for_files(ctx),
             "trash" => self.trash_files(ctx),
             "undo-trash" => self.undo(ctx),
+            "ai-workflow" => self.open_workflow(ctx),
             "metadata" => {
                 if self.inspector.open {
                     self.inspector.close();
@@ -140,7 +137,6 @@ impl Viewer {
                 if let Some(path) = self.files.get(self.focus_index) {
                     crate::platform::mobile::share(path);
                 }
-                // The desktop phone preview has no share sheet; show the file instead.
                 #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 if crate::platform::reveal_file::supported() {
                     self.reveal_current(ctx);
@@ -204,7 +200,6 @@ impl Viewer {
                         .add_filter(tr("images-and-archives"), &supported)
                         .add_filter(tr("images"), media::EXTENSIONS)
                         .add_filter(tr("archives"), archives);
-                    // Inside an archive the dialog starts at the archive file.
                     let shown = self
                         .archive_source()
                         .or(self.files.get(self.focus_index).map(PathBuf::as_path));
@@ -228,7 +223,6 @@ impl Viewer {
                 }
             }
             "folder" => {
-                // Phones import a copy of the folder's images through the system picker.
                 #[cfg(any(target_os = "ios", target_os = "android"))]
                 crate::platform::mobile::pick_folder();
                 #[cfg(all(target_os = "macos", not(test)))]
@@ -250,7 +244,6 @@ impl Viewer {
                 self.settings_open = false;
                 self.library.open = !self.library.open;
                 if self.library.open {
-                    // Show the page in view as this folder's thumbnail.
                     self.remember_page();
                     self.reload_library();
                 }
@@ -276,8 +269,6 @@ impl Viewer {
                 self.settings.rotation_quarter_turns = (self.settings.rotation_quarter_turns
                     + if id == "rotate-right" { 1 } else { 3 })
                     % 4;
-                // Flips are screen-relative: rotate the currently displayed
-                // result in the requested direction even when it is mirrored.
                 std::mem::swap(
                     &mut self.settings.flip_horizontal,
                     &mut self.settings.flip_vertical,
@@ -360,7 +351,6 @@ impl Viewer {
             "in" => self.change_zoom(ctx, ZOOM_STEP),
             "out" => self.change_zoom(ctx, 1. / ZOOM_STEP),
             "fullscreen" => {
-                // Phones hide the system bars; the platform host applies it each frame.
                 #[cfg(any(target_os = "ios", target_os = "android"))]
                 {
                     self.fullscreen = !self.fullscreen;
@@ -397,7 +387,6 @@ impl Viewer {
             }
             "clear" => self.library.clear_prompt = true,
             "export" => {
-                // Phones write a private copy, then let the user save it with the system picker.
                 #[cfg(any(target_os = "ios", target_os = "android"))]
                 if let Some(store) = &self.store {
                     match crate::platform::mobile::settings_export_path()
@@ -419,7 +408,6 @@ impl Viewer {
                 }
             }
             "import" => {
-                // Phones deliver the picked file asynchronously; see Viewer::update.
                 #[cfg(any(target_os = "ios", target_os = "android"))]
                 crate::platform::mobile::import_settings();
                 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -448,7 +436,6 @@ impl Viewer {
     fn reveal_current(&mut self, ctx: &egui::Context) {
         if self.reveal_job.is_none()
             && crate::platform::reveal_file::supported()
-            // Extracted pages are private copies; show the archive itself.
             && let Some(path) = self
                 .archive_source()
                 .map(Path::to_owned)
@@ -468,7 +455,6 @@ impl Viewer {
         }
     }
 
-    /// Collects the answer of the file manager opened by `reveal_current`.
     pub(super) fn poll_reveal(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let Some(receiver) = &self.reveal_job else {
@@ -497,7 +483,6 @@ impl Viewer {
         }
     }
 
-    /// Switches to settings that replace the current ones: an import or a reset.
     pub(super) fn replace_settings(&mut self, settings: Settings) {
         let language_changed = self.settings.language != settings.language;
         self.settings = settings;

@@ -1,11 +1,9 @@
-//! Use the platform's UI fonts from the first text layout.
 use eframe::egui;
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
 };
 
-/// Han ideographs differ by region, so the UI language's CJK font goes first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Han {
     Korean,
@@ -27,7 +25,6 @@ impl Han {
 }
 
 pub fn prepare() {
-    // Overlap discovery with window, GPU and viewer initialization.
     std::thread::spawn(SystemFonts::get);
 }
 
@@ -37,7 +34,6 @@ pub fn install(ctx: &egui::Context) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::unique("system-font-language"), first));
 }
 
-/// Reorders the already loaded faces when the UI language changes.
 pub fn sync_language(ctx: &egui::Context) {
     let installed =
         ctx.data(|data| data.get_temp::<Option<Han>>(egui::Id::unique("system-font-language")));
@@ -80,7 +76,6 @@ enum Role {
 }
 
 impl Role {
-    /// Whole-script probes avoid choosing a font that only contains a combining mark.
     fn probe(self) -> &'static str {
         match self {
             Self::Ui => "Aa",
@@ -101,7 +96,6 @@ impl Role {
         }
     }
 
-    /// The fonts each platform uses for its own interface, best first.
     fn preferred(self) -> &'static [&'static str] {
         #[cfg(target_os = "windows")]
         return match self {
@@ -195,7 +189,6 @@ fn usable(database: &fontdb::Database, face: &fontdb::FaceInfo, probe: &str) -> 
         .unwrap_or(false)
 }
 
-/// Upright regular faces first, then any other weight of the same family.
 fn style_rank(face: &fontdb::FaceInfo) -> (bool, u16) {
     (
         face.style != fontdb::Style::Normal,
@@ -209,7 +202,6 @@ fn has_family(face: &fontdb::FaceInfo, family: &str) -> bool {
         .any(|(name, _)| name.eq_ignore_ascii_case(family))
 }
 
-/// Picks the platform's preferred face for `role`, else any installed face that covers it.
 fn choose(
     database: &fontdb::Database,
     generic: &[&fontdb::FaceInfo],
@@ -226,7 +218,6 @@ fn choose(
             return Some(face.id);
         }
     }
-    // Without a known UI face, egui's bundled Ubuntu/Hack stay primary.
     if matches!(role, Role::Ui | Role::Monospace) {
         return None;
     }
@@ -292,7 +283,6 @@ impl SystemFonts {
                 family.to_owned(),
             )
         });
-        // Each face is loaded once; a UI face that also covers a script is reused as its fallback.
         let mut loaded = HashMap::new();
         let mut load = |fonts: &mut egui::FontDefinitions, id| -> Option<String> {
             if let Some(name) = loaded.get(&id) {
@@ -304,7 +294,6 @@ impl SystemFonts {
             loaded.insert(id, name.clone());
             Some(name)
         };
-        // The system UI faces replace egui's bundled Ubuntu/Hack as the primary fonts.
         for (role, family) in [
             (Role::Ui, egui::FontFamily::Proportional),
             (Role::Monospace, egui::FontFamily::Monospace),

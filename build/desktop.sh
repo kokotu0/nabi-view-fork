@@ -1,5 +1,4 @@
 #!/bin/sh
-# Internal build engine used by the two root launchers.
 set -eu
 
 fail() { printf '%s\n' "Error: $*" >&2; exit 1; }
@@ -21,7 +20,6 @@ case "$action" in binary|package|full|package-only|dmg-only) ;; *) fail "Unknown
 
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$project_dir"
-# Reuse an optional local CMake without changing the user's saved PATH.
 if ! command -v cmake >/dev/null 2>&1; then
     local_cmake_bin="$project_dir/ai/runtime/cmake/cmake/data/bin"
     if [ -x "$local_cmake_bin/cmake" ]; then
@@ -79,9 +77,9 @@ if [ "$action" != binary ]; then
         *-apple-darwin|universal)
             set -- --target "$target"
             case "$action" in
-                full) set -- "$@" --dmg ;;
+                full) set -- "$@" --dmg --open-dmg ;;
                 package-only) set -- "$@" --no-build ;;
-                dmg-only) set -- "$@" --dmg-only ;;
+                dmg-only) set -- "$@" --dmg-only --open-dmg ;;
             esac
             [ "$dry_run" = false ] || set -- "$@" --dry-run
             exec sh build/package-macos.sh "$@"
@@ -140,7 +138,6 @@ if [ "$action" != binary ]; then
     fi
     [ -n "$python_cmd" ] || fail 'Python 3.9+ is required for packaging. Set PYTHON to its executable path.'
     "$python_cmd" -c 'import sys; sys.exit(sys.version_info < (3, 9))' || fail 'Python 3.9+ is required.'
-    # notices.py inventories all locked platforms, not just the selected target.
     cargo fetch --locked
 fi
 

@@ -1,7 +1,4 @@
-//! The inspector starts at most one reader. Navigation supersedes its target and
-//! never makes the frame wait for that read to finish. Spread pages have
-//! independent reports and controls, sharing the same single-reader budget.
-use crate::core::metadata::{self, Metadata};
+use crate::core::metadata::{self, Metadata, workflow};
 use eframe::egui::{self, Color32, FontId, Rect, Response, Sense, Ui};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -30,12 +27,16 @@ impl PreparedMetadata {
 type Report = Result<PreparedMetadata, String>;
 const COPY_FADE_SECONDS: f64 = 0.55;
 const FILTER_BACKGROUND: Color32 = Color32::from_black_alpha(110);
-// Behind filter matches; the white, outlined text stays legible on top.
 const MATCH_BACKGROUND: Color32 = Color32::from_rgba_premultiplied(150, 112, 0, 150);
 
 struct Pending {
     generation: u64,
-    receiver: Receiver<Report>,
+    receiver: Receiver<Result<Scan, String>>,
+}
+
+struct Scan {
+    workflow: Option<workflow::Extraction>,
+    prepared: Option<PreparedMetadata>,
 }
 
 #[derive(Default)]
@@ -63,20 +64,16 @@ impl Inspector {
     pub fn close(&mut self) {
         self.open = false;
         self.invalidate();
-        // Filters survive navigation, but closing the inspector starts over.
         for page in &mut self.pages {
             page.filter.clear();
         }
     }
 
-    /// While a filter field has keyboard focus, keys are text, not shortcuts.
     pub fn filter_focused(&self, ctx: &egui::Context) -> bool {
         self.open
             && (0..self.pages.len()).any(|index| ctx.memory(|m| m.has_focus(filter_id(index))))
     }
 
-    /// Escape empties a focused filter first, then releases its focus. It never
-    /// reaches the viewer, where Escape closes the window.
     pub fn escape_focused_filter(&mut self, ctx: &egui::Context) {
         for (index, page) in self.pages.iter_mut().enumerate() {
             let id = filter_id(index);
@@ -96,22 +93,31 @@ impl Inspector {
         }
     }
 
-    pub fn show(&mut self, parent: &mut Ui, rects: &[Rect], paths: &[&Path]) -> bool {
-        if !self.open {
-            return false;
-        }
+    pub fn workflow(&self, path: &Path) -> Option<&workflow::Extraction> {
+        self.pages
+            .iter()
+            .find(|p| p.target.as_deref() == Some(path))?
+            .workflow
+            .as_ref()
+    }
+
+    pub fn observe(&mut self, ctx: &egui::Context, paths: &[&Path]) {
         for (index, page) in self.pages.iter_mut().enumerate() {
             page.set_target(paths.get(index).copied());
         }
-        // A superseded read must finish before another parser is started.
-        if self.pages.iter().all(|page| page.pending.is_none())
-            && let Some(page) = self
-                .pages
-                .iter_mut()
-                .find(|page| page.target.is_some() && page.report.is_none())
+        if self.pages.iter().all(|p| p.pending.is_none())
+            && let Some(page) = self.pages.iter_mut().find(|page| {
+                page.report.is_none()
+                    && page.target.as_deref().is_some_and(|path| {
+                        self.open || (!page.scanned && available_for_workflow(path))
+                    })
+            })
         {
-            page.request(parent.ctx());
+            page.request(ctx, self.open);
         }
+    }
+
+    pub fn show(&mut self, parent: &mut Ui, rects: &[Rect]) -> bool {
         let mut copied = false;
         for (index, (page, &rect)) in self.pages.iter_mut().zip(rects).enumerate() {
             copied |= page.show(parent, rect, index);
@@ -126,6 +132,8 @@ struct PageInspector {
     generation: u64,
     pending: Option<Pending>,
     report: Option<Report>,
+    scanned: bool,
+    workflow: Option<workflow::Extraction>,
     row_heights: HashMap<(usize, usize), f32>,
     layout_width: f32,
     layout_scale: f32,
@@ -133,8 +141,28 @@ struct PageInspector {
     reduce_motion: bool,
     copied_at: HashMap<egui::Id, f64>,
     filter: String,
-    // Rows matching `filter` for the current report, rebuilt when either changes.
     filtered: Option<(String, Vec<Row>)>,
+}
+
+fn available_for_workflow(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if ![
+        "png", "apng", "webp", "avif", "avifs", "jpg", "jpeg", "jpe", "tif", "tiff",
+    ]
+    .iter()
+    .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+    {
+        return false;
+    }
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    if crate::core::documents::deferred_stamp(path).is_some()
+        && crate::core::documents::deferred_size(path).is_none()
+    {
+        return false;
+    }
+    true
 }
 
 fn filter_id(index: usize) -> egui::Id {
@@ -147,6 +175,8 @@ impl PageInspector {
             self.target = path.map(Path::to_owned);
             self.generation = self.generation.wrapping_add(1);
             self.report = None;
+            self.scanned = false;
+            self.workflow = None;
             self.filtered = None;
             self.row_heights.clear();
             self.copied_at.clear();
@@ -165,12 +195,19 @@ impl PageInspector {
         if job.generation == self.generation {
             self.row_heights.clear();
             self.filtered = None;
-            self.report = Some(result);
+            self.scanned = true;
+            match result {
+                Ok(scan) => {
+                    self.workflow = scan.workflow;
+                    self.report = scan.prepared.map(Ok);
+                }
+                Err(error) => self.report = Some(Err(error)),
+            }
         }
         self.pending = None;
     }
 
-    fn request(&mut self, ctx: &egui::Context) {
+    fn request(&mut self, ctx: &egui::Context, full: bool) {
         if self.pending.is_some() || self.report.is_some() {
             return;
         }
@@ -182,7 +219,10 @@ impl PageInspector {
         match std::thread::Builder::new()
             .name("metadata-inspector".into())
             .spawn(move || {
-                let _ = sender.send(metadata::read(&target).map(PreparedMetadata::new));
+                let _ = sender.send(metadata::read(&target).map(|metadata| Scan {
+                    workflow: workflow::extract(&metadata),
+                    prepared: full.then(|| PreparedMetadata::new(metadata)),
+                }));
                 context.request_repaint();
             }) {
             Ok(_) => {
@@ -214,9 +254,6 @@ impl PageInspector {
         if self.target.is_none() {
             return false;
         }
-        // Shown while reading too, so the layout and focus stay put on navigation.
-        // Translucent and borderless so the field reads as part of the overlay,
-        // not as a separate control on top of the photo.
         let filter = ui
             .scope(|ui| {
                 let visuals = ui.visuals_mut();
@@ -242,8 +279,6 @@ impl PageInspector {
             })
             .inner;
         if filter.has_focus() {
-            // The viewer handles Escape. Otherwise egui drops focus before the
-            // frame and the same press reaches the close-window shortcut.
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
                     filter.id,
@@ -333,9 +368,6 @@ impl PageInspector {
                         .get(&key)
                         .copied()
                         .unwrap_or(font_size + 10.);
-                    // Only lay out and paint visible text. Unvisited rows use a
-                    // small height estimate until scrolled into view, so even a
-                    // multi-megabyte workflow remains a single scrollable list.
                     if y + height >= viewport.min.y && y <= viewport.max.y {
                         let node = &tree.nodes[row.node];
                         let mut row_ui = ui.new_child(
@@ -467,13 +499,10 @@ fn copyable(
         .clicked()
 }
 
-/// Keep the regular-weight fill legible over photos with a black outer outline.
 fn metadata_label(ui: &mut Ui, text: &str, size: f32, sense: Sense) -> Response {
     metadata_label_color(ui, text, "", size, sense, |_| Color32::WHITE)
 }
 
-/// Char ranges of `text` matching the lowercased `query`, ignoring case the
-/// same way the tree filter does, so highlights agree with filtered rows.
 fn match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
     let query: Vec<char> = query.chars().collect();
     if query.is_empty() {
@@ -547,8 +576,6 @@ fn metadata_label_color(
                 row_start += row.char_count_including_newline().0;
             }
         }
-        // Reuse the same layout for a one-point outline in all directions.
-        // Paint the regular fill last so the outline does not thicken the text.
         for (x, y) in [
             (-1., -1.),
             (0., -1.),
@@ -677,7 +704,6 @@ mod tests {
             page.row_heights.len() < row_count / 2,
             "Jumping to the end must keep distant rows virtualized"
         );
-        // Clear the smoothed wheel delta before clicking the final visible chunk.
         ctx.input_mut(|input| {
             input.smooth_scroll_delta = egui::Vec2::ZERO;
         });
@@ -715,7 +741,6 @@ mod tests {
         assert_eq!(match_ranges("Seed: 42 / seedling", "seed"), [0..4, 11..15]);
         assert_eq!(match_ranges("별밤 Starry 별밤", "별밤"), [0..2, 10..12]);
         assert_eq!(match_ranges("aaaa", "aa"), [0..2, 2..4]);
-        // `İ` lowercases to two chars; the match still ends on a char boundary.
         assert_eq!(match_ranges("xİy", "i\u{307}y"), [1..3]);
         assert!(match_ranges("anything", "").is_empty());
         assert!(match_ranges("seed", "seeds").is_empty());

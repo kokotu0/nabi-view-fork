@@ -39,7 +39,6 @@ void nabi_set_shortcut_capture(bool active) {
 
 void nabi_configure_menu(void) { [handler configureMenu]; }
 
-// Titles follow the viewer preference; actions and user-remapped shortcuts stay intact.
 void nabi_localize_menu(const char *about, const char *hide, const char *others,
                         const char *show, const char *quit, const char *services) {
     @autoreleasepool {
@@ -86,7 +85,6 @@ void nabi_localize_menu(const char *about, const char *hide, const char *others,
             } else if (item.action == @selector(terminate:)) {
                 item.target = self;
                 item.action = @selector(closeAll:);
-                // The configurable Rust shortcut owns Command-Q.
                 item.keyEquivalent = @"";
             }
         }
@@ -122,8 +120,6 @@ bool nabi_launch_window(const char *bundle, const char *path) {
             if (!argument) return false;
             [args addObject:argument];
         }
-        // Keep the synchronous error contract without blocking a completion
-        // handler on the main thread. Internal windows are not recent apps.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         NSRunningApplication *app = [[NSWorkspace sharedWorkspace]
@@ -137,8 +133,6 @@ bool nabi_launch_window(const char *bundle, const char *path) {
 }
 
 void nabi_install_open_documents(void) {
-    // Register during AppKit startup, before the initial open-documents event.
-    // Leave the event-loop library's application delegate in place.
     if (handler != nil) return;
     handler = [NabiOpenDocuments new];
     [[NSNotificationCenter defaultCenter]
@@ -199,9 +193,6 @@ int nabi_decode_image(const char *path, unsigned char **pixels, unsigned int *wi
     }
 }
 void nabi_free_image(unsigned char *pixels) { free(pixels); }
-// Scaled while decoding (ImageIO thumbnail path, EXIF transform applied) and
-// drawn once into a caller-allocated sRGB buffer as straight-alpha RGBA.
-// original receives the upright header size. 0 is success.
 typedef unsigned char *(*nabi_scaled_alloc)(void *, size_t);
 int nabi_decode_image_scaled(const char *path, unsigned int max_side, unsigned long long max_pixels,
         nabi_scaled_alloc alloc, void *context, unsigned int *width, unsigned int *height,
@@ -245,7 +236,6 @@ int nabi_decode_image_scaled(const char *path, unsigned int max_side, unsigned l
             unsigned a = data[i * 4 + 3];
             if (a && a < 255) for (int c = 0; c < 3; ++c) data[i * 4 + c] = MIN(255, (data[i * 4 + c] * 255 + a / 2) / a);
         }
-        // EXIF orientations 5-8 swap the axes.
         BOOL swapped = orientation >= 5 && orientation <= 8;
         *width = (unsigned int)ow; *height = (unsigned int)oh;
         original[0] = (unsigned int)(swapped ? h : w); original[1] = (unsigned int)(swapped ? w : h);

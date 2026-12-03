@@ -8,8 +8,6 @@ use std::{
 };
 
 fn gif_pixels(mut pixels: RgbaImage) -> RgbaImage {
-    // GIF has one transparent palette entry. Round coverage to the nearest
-    // representable alpha before the encoder turns every nonzero value opaque.
     for p in pixels.pixels_mut() {
         p[3] = if p[3] < 128 { 0 } else { 255 };
     }
@@ -63,7 +61,6 @@ impl Sequence {
                 let mut enc = png::Encoder::new(file, w, h);
                 enc.set_color(png::ColorType::Rgba);
                 enc.set_depth(png::BitDepth::Eight);
-                // The frame count is filled in when the last streamed frame arrives.
                 enc.set_animated(100_000, plays)?;
                 Self::Png(enc.write_header()?, 0, plays)
             }
@@ -110,7 +107,6 @@ impl Sequence {
                 *count += 1;
             }
             Self::WebP(file) => {
-                // ANMF contains an ordinary VP8L subchunk and an independently composited full canvas.
                 let (w, h) = pixels.dimensions();
                 let mut still = Cursor::new(Vec::new());
                 DynamicImage::ImageRgba8(pixels).write_to(&mut still, ImageFormat::WebP)?;
@@ -122,7 +118,7 @@ impl Sequence {
                 put24(&mut header, w - 1)?;
                 put24(&mut header, h - 1)?;
                 put24(&mut header, millis.min(0xff_ffff) as u32)?;
-                header.push(2); // no blending
+                header.push(2);
                 file.write_all(b"ANMF")?;
                 file.write_all(&u32::try_from(16 + bytes.len() - 12)?.to_le_bytes())?;
                 file.write_all(&header)?;
@@ -194,7 +190,6 @@ pub(super) struct Avif {
 }
 impl Avif {
     fn new(w: u32, h: u32, plays: u32, single: bool) -> Result<Self> {
-        // Both allocations are owned by this guard, including partial initialization.
         unsafe {
             let obj = Self {
                 encoder: ffi::avifEncoderCreate(),
@@ -221,7 +216,6 @@ impl Avif {
         }
     }
     fn push(&mut self, mut pixels: RgbaImage, delay: Duration) -> Result<()> {
-        // RGBToYUV copies from the live, tightly packed RGBA buffer before it is dropped.
         unsafe {
             if pixels.dimensions() != ((*self.image).width, (*self.image).height) {
                 return Err("Animation frame size changed".into());

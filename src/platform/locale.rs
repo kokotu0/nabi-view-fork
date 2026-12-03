@@ -1,4 +1,3 @@
-//! User UI language preferences, never keyboard layout or regional number settings.
 use crate::i18n::Language;
 use std::{
     sync::{Mutex, OnceLock},
@@ -121,8 +120,6 @@ fn native_languages() -> Vec<String> {
     languages
 }
 
-/// Android 13 owns per-app language choices, including changes made in OS Settings.
-/// Older devices continue to use the portable preference stored in settings.json.
 #[cfg(target_os = "android")]
 pub fn restore_preference(persisted: &Language) -> Language {
     if matches!(persisted, Language::Other(_)) {

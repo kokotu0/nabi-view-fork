@@ -22,7 +22,7 @@ def check_elf(data, name):
     loads = 0
     for index in range(count):
         segment, _, file_offset, address, _, file_size, _, alignment = struct.unpack_from("<IIQQQQQQ", data, offset + size * index)
-        if segment != 1:  # PT_LOAD
+        if segment != 1:
             continue
         loads += 1
         if alignment < PAGE_SIZE or alignment & (alignment - 1) or (address - file_offset) % PAGE_SIZE:

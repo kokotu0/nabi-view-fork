@@ -1,4 +1,3 @@
-//! Small native boundary shared by the iOS and Android hosts.
 #[cfg(target_os = "android")]
 pub(crate) use super::android_media::collection_cover;
 use crate::{core::documents::ImportBatch, storage::Store};
@@ -35,7 +34,6 @@ unsafe extern "C" {
     fn nabi_android_source_epoch() -> u64;
 }
 
-/// Upper bound for a picked settings file; the store applies its own limit.
 const SETTINGS_FILE_LIMIT: u64 = 16 * 1024 * 1024;
 
 struct Paths {
@@ -130,7 +128,6 @@ fn init_paths() {
         cache: normalize(paths.cache),
         bundle: paths.bundle,
     };
-    // Only clean this app's abandoned import sessions; settings are separate.
     if paths.cache.is_absolute() {
         if let Ok(entries) = std::fs::read_dir(paths.cache.join("imports")) {
             for entry in entries.flatten() {
@@ -174,8 +171,6 @@ pub fn init_android(app: &android_activity::AndroidApp) {
     init_paths();
 }
 
-/// Called after the event loop has saved and released the viewer. The native
-/// gate drains active callbacks and rejects callbacks from the old Activity.
 #[cfg(target_os = "android")]
 pub fn shutdown_android() {
     unsafe extern "C" {
@@ -209,8 +204,6 @@ fn repaint() {
     }
 }
 
-/// Orientation policy: standalone (0), windowed (1), or system-managed inner display (2).
-/// -1 means the host has not attached a window yet.
 #[unsafe(no_mangle)]
 extern "C" fn nabi_mobile_window_mode_changed(state: i32) {
     let windowed = match state {
@@ -271,8 +264,6 @@ pub fn set_vertical_toolbar_items(json: &[u8]) {
     }
 }
 
-/// Native dialogs use the same active language as the Rust UI, including on
-/// Android versions without per-app LocaleManager support.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn nabi_mobile_text(
     key: *const c_char,
@@ -339,7 +330,6 @@ pub fn pinned_bookmark() -> Option<PathBuf> {
     )
 }
 
-/// Read the first locally available Photos thumbnail on the library worker.
 #[cfg(target_os = "ios")]
 pub fn collection_cover(id: &str, edge: u32) -> Option<egui::ColorImage> {
     unsafe extern "C" {
@@ -410,7 +400,7 @@ pub fn sample_path() -> Option<PathBuf> {
             &path,
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/assets/field-notes/01 Alpine Light.png"
+            "/ai/test-images/ex/01 Alpine Light.png"
             )),
         )
         .ok()?;
@@ -480,7 +470,6 @@ pub fn import_pending() -> bool {
     IMPORT_PENDING.load(Ordering::Acquire)
 }
 
-/// Called when a selection has been confirmed, before any provider I/O.
 #[unsafe(no_mangle)]
 extern "C" fn nabi_mobile_import_pending() {
     #[cfg(target_os = "android")]
@@ -506,8 +495,6 @@ extern "C" fn nabi_mobile_import_pending() {
     }
 }
 
-/// A successful Java reservation is the only action that permits another open
-/// after home. Never acquire IMPORT here: a provider may be blocking in read().
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 extern "C" fn nabi_android_request_started() {
@@ -532,8 +519,6 @@ pub fn cancel_android_open() {
 
 #[cfg(target_os = "android")]
 fn discard_android_result(abandoned: Option<Result<ImportBatch, String>>) {
-    // A completed folder owns many temporary copies. Returning home must not
-    // synchronously delete them on the viewer/Java UI thread either.
     if let Some(Ok(batch)) = abandoned {
         std::thread::spawn(move || {
             super::worker_priority::background();
@@ -573,8 +558,6 @@ pub fn photo_status() -> crate::core::ios_access::PhotoStatus {
     crate::core::ios_access::PhotoStatus::from_native(unsafe { nabi_mobile_photo_status() })
 }
 
-/// Recovery may rebase an old container path only if it is already a saved
-/// library entry. Native code must still validate/reacquire the actual grant.
 #[cfg(target_os = "ios")]
 pub fn recovery_source(path: &Path) -> Option<PathBuf> {
     let (root, id) = crate::core::documents::source_identity(path)?;
@@ -659,8 +642,6 @@ pub fn access_import_source() -> Option<PathBuf> {
     IOS_IMPORT.lock().unwrap().source()
 }
 
-/// Only PhotoKit content/selection changes invalidate the content revision.
-/// A retained selection may be reused only while its starting revision matches.
 #[cfg(target_os = "ios")]
 pub fn access_revision() -> u64 {
     IOS_ACCESS_REVISION.load(Ordering::Acquire)
@@ -680,8 +661,6 @@ fn start_ios_import(
     if !gate.start(source) {
         return false;
     }
-    // A completed event from A must not be consumed after request B starts.
-    // finish publishes under this same gate, so clearing is ordered with it.
     RESULT.lock().unwrap().take();
     IOS_COMPLETION.lock().unwrap().take();
     cancel_seed();
@@ -697,9 +676,6 @@ fn finish_access_import(
     Option<crate::core::ios_access::AccessIssue>,
     u64,
 )> {
-    // The gate remains locked until this revision is copied into the result.
-    // Never stamp completion with the newest revision: a change may have
-    // happened while the provider was enumerating the collection.
     gate.finish()
         .map(|(source, issue)| (source, issue, IOS_IMPORT_REVISION.load(Ordering::Acquire)))
 }
@@ -780,8 +756,6 @@ extern "C" fn nabi_mobile_photo_validation_result(request: u64, same: bool) {
     }
     *result = Some((request, same));
     if !same {
-        // The observer may lag behind the fresh metadata query. Invalidate
-        // source/cache guards as soon as this request establishes a change.
         nabi_mobile_access_changed();
     }
     drop(result);
@@ -819,8 +793,6 @@ pub fn safe_area() -> [f32; 4] {
     result
 }
 
-/// Active folds or occlusions in physical pixels relative to the full window.
-/// A separating crease may have zero width or height.
 pub fn reserved_regions() -> Vec<egui::Rect> {
     RESERVED_REGIONS.lock().unwrap().clone()
 }
@@ -830,7 +802,6 @@ unsafe extern "C" fn nabi_mobile_reserved_regions_changed(bounds: *const f32, co
     let values = if count == 0 {
         &[]
     } else {
-        // Both hosts pass four contiguous floats per rectangle for this call.
         unsafe { std::slice::from_raw_parts(bounds, count * 4) }
     };
     let regions: Vec<_> = values
@@ -854,18 +825,10 @@ unsafe extern "C" fn nabi_mobile_reserved_regions_changed(bounds: *const f32, co
 #[cfg(target_os = "android")]
 #[derive(Clone, Copy, Debug)]
 pub struct HdrDisplay {
-    /// Desired content peak from current display capabilities, in cd/m². This
-    /// is not a live luminance measurement or a full-frame brightness limit.
     pub desired_max_nits: Option<f32>,
-    /// API 34+ current target HDR peak / current SDR white. Some(1) means there
-    /// is currently no extra headroom; None means the OS cannot report it.
     pub hdr_sdr_ratio: Option<f32>,
 }
 
-/// Reads the Activity's current display, including external-screen moves.
-/// Neither absolute current SDR white nor HDR surface readiness is implied.
-/// A renderer using nominal 203-nit SDR white must identify that as an
-/// assumption, and independently require an HDR-capable swapchain format.
 #[cfg(target_os = "android")]
 pub fn hdr_display() -> Option<HdrDisplay> {
     unsafe extern "C" {
@@ -900,8 +863,6 @@ pub fn pick_folder() {
     }
 }
 
-/// Reopens a locally registered source through its native grant. The result is
-/// asynchronous and uses take_result(), including revoked/unavailable grants.
 #[cfg(target_os = "ios")]
 pub fn reopen(path: &Path) -> bool {
     reopen_impl(path, 0)
@@ -914,8 +875,6 @@ pub fn reopen_android(path: &Path, token: u64) -> bool {
 
 #[cfg(target_os = "android")]
 pub fn android_source_epoch() -> u64 {
-    // Only lifecycle/observer epoch and current full permission are checked here.
-    // MediaStore generation queries run on the native import worker.
     unsafe { nabi_android_source_epoch() }
 }
 
@@ -990,14 +949,9 @@ fn reopen_impl(path: &Path, token: u64) -> bool {
     }
     {
         let mut pending = REOPEN.lock().unwrap();
-        // A second click can arrive before the native worker calls begin_import.
-        // Preserve that worker's requested page instead of replacing it with
-        // a request the native busy guard will reject.
         if pending.is_some() {
             return true;
         }
-        // A new request supersedes a completed reuse that UI has not polled yet.
-        // Publish/clear this event while holding the same REOPEN gate.
         #[cfg(target_os = "android")]
         ANDROID_REUSED.lock().unwrap().take();
         *pending = Some(path.to_owned());
@@ -1037,10 +991,7 @@ pub fn source_available(path: &Path) -> bool {
     })
 }
 
-/// Applies the orientation lock (`auto`, `portrait`, `landscape`) and
-/// immersive full screen. Cheap to call every frame; only changes reach the host.
 pub fn sync_display(orientation: &str, immersive: bool) {
-    // UIKit may call back synchronously. Never hold DISPLAY across native code.
     let (orientation, immersive) = DISPLAY.lock().unwrap().requests(orientation, immersive);
     unsafe {
         if let Some(mode) = orientation {
@@ -1059,7 +1010,6 @@ fn with_utf16(path: &Path, send: impl FnOnce(*const u16, i32)) {
     }
 }
 
-/// Opens the system share sheet for a viewer-owned file.
 pub fn share(path: &Path) {
     #[cfg(target_os = "ios")]
     if let Some(source) = crate::core::documents::retain_deferred(path) {
@@ -1098,7 +1048,6 @@ pub fn share(path: &Path) {
         });
         return;
     }
-    // A listed-but-unread source is an empty placeholder until loaded.
     #[cfg(target_os = "android")]
     if let Some(source) = crate::core::documents::retain_deferred(path) {
         let path = path.to_owned();
@@ -1141,7 +1090,6 @@ pub fn settings_export_path() -> Result<PathBuf, String> {
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     Ok(directory.join("nabi-view-settings.json"))
 }
-/// Lets the user save an exported settings file with the system picker.
 pub fn export_settings(path: &Path) {
     with_utf16(path, |text, length| unsafe {
         nabi_mobile_export_settings(text, length)
@@ -1206,14 +1154,11 @@ extern "C" fn nabi_mobile_import_begin() -> bool {
     begin_import(false)
 }
 
-/// Starts importing every image of a picked folder; other files are skipped.
 #[unsafe(no_mangle)]
 extern "C" fn nabi_mobile_import_begin_folder() -> bool {
     begin_import(true)
 }
 
-/// Returns the NUL-inclusive length of the requested concrete page name. A
-/// source-root request has no name; the native provider chooses its first page.
 #[cfg(target_os = "ios")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn nabi_mobile_import_requested_name(
@@ -1315,7 +1260,6 @@ extern "C" fn nabi_mobile_settings_import(fd: i32) {
         if fd < 0 {
             return Err("The selected document could not be opened.".to_owned());
         }
-        // The host transfers an owned descriptor. Close it on every path.
         let source = unsafe { File::from_raw_fd(fd) };
         let path = PATHS
             .get()
@@ -1347,7 +1291,6 @@ fn import_fd_with_token(fd: i32, name: &str, _token: Option<String>) -> bool {
         import_error("The selected document could not be opened.".into());
         return false;
     }
-    // The native picker transfers an owned descriptor. Close it on every path.
     let source = unsafe { File::from_raw_fd(fd) };
     #[cfg(target_os = "android")]
     let Some(request) = ANDROID_OPEN.importing() else {
@@ -1427,7 +1370,6 @@ unsafe extern "C" fn nabi_mobile_import_file(fd: i32, name: *const c_char) -> bo
     import_fd(fd, &name)
 }
 
-/// Adds a native folder's metadata without opening or copying its original.
 #[cfg(target_os = "ios")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn nabi_mobile_import_deferred(
@@ -1489,7 +1431,6 @@ unsafe extern "C" fn nabi_mobile_import_deferred(
         revision,
     )
     .or_else(|| {
-        // Files-app folders: a stable key, so reopening hits the disk cache.
         super::document_cache::from_document_folder(
             source.to_str().unwrap_or_default(),
             &name,
@@ -1546,8 +1487,6 @@ unsafe extern "C" fn nabi_mobile_import_deferred(
     }
 }
 
-/// Adds a MediaStore or SAF item by metadata only. Its pixels are read through
-/// the host when a decoder first needs them; the token stays in memory.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn nabi_mobile_import_deferred_utf16(
@@ -1682,7 +1621,6 @@ extern "C" fn nabi_mobile_import_finish() {
     let mut result = IMPORT.lock().unwrap().take();
     #[cfg(target_os = "android")]
     let Some(request) = request else {
-        // Dispose the cancelled copies on their import worker, not home's UI.
         return;
     };
     if result.as_ref().is_some_and(|result| {
@@ -1692,9 +1630,6 @@ extern "C" fn nabi_mobile_import_finish() {
     }) {
         result = Some(Err("No supported images were found in the folder.".into()));
     }
-    // Keep the request busy, but never hold its UI-facing lock during JSON
-    // encoding or fsync. Cancellation remains responsive and cannot start a
-    // competing source writer until this native request has drained.
     let prepared = match result.as_mut() {
         Some(Ok(batch)) if batch.first().is_some() => match batch.prepare_source_commit() {
             Ok(prepared) => prepared,
@@ -1747,8 +1682,6 @@ extern "C" fn nabi_mobile_import_finish() {
             return;
         }
     }
-    // Only the atomic publication runs under the request gate. A cancelled
-    // request drops its prepared marker instead of replacing saved metadata.
     #[cfg(target_os = "ios")]
     if let Some(Ok(batch)) = &result {
         if let Err(error) = batch.commit_prepared_source(prepared) {
@@ -1764,7 +1697,6 @@ extern "C" fn nabi_mobile_import_finish() {
             IOS_SEED.lock().unwrap().take();
         }
     }
-    // A cancelled/empty picker leaves the current selection untouched.
     #[cfg(target_os = "ios")]
     if let Some(result) = result.filter(|result| {
         result

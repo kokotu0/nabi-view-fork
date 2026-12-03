@@ -86,7 +86,6 @@ fn half_steps_start_from_the_visible_spread_even_when_its_second_page_is_focused
 
 #[test]
 fn half_steps_preserve_standalone_pages_and_normal_navigation_never_skips_files() {
-    // Exercise every wide-image/cover arrangement and both pairing alignments.
     for mask in 0..64 {
         for cover in [false, true] {
             let (mut app, ctx) = viewer();
@@ -196,7 +195,6 @@ fn half_steps_repeat_rebind_and_stop_when_alt_is_released() {
         app.spread_shifted = false;
         frame(&mut app, key, true, egui::Modifiers::ALT, time);
         assert_eq!(app.focus_span(), (1, 2));
-        // Modifier release alone must cancel the timer while the key stays down.
         let _ = ctx.run_pass(
             egui::RawInput {
                 time: Some(time + 0.5),

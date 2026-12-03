@@ -1,8 +1,5 @@
-//! Filesystem checks for a stored library container (directory or archive).
 use std::{fs, io::ErrorKind, path::Path};
 
-/// Only a positive observation of a missing container may discard a library row.
-/// Callers handle provider-backed identities separately from filesystem paths.
 pub(crate) fn is_missing(path: &Path) -> bool {
     #[cfg(all(target_os = "macos", not(test)))]
     let Ok(access) = crate::platform::mac_access::resolve_for_library_check(path) else {
@@ -23,7 +20,6 @@ fn filesystem_container_missing(path: &Path) -> bool {
 
 #[cfg(windows)]
 fn volume_online(path: &Path) -> bool {
-    // A detached drive or UNC share may also return ERROR_PATH_NOT_FOUND.
     path.is_absolute()
         && path
             .ancestors()
@@ -46,8 +42,6 @@ fn volume_online(path: &Path) -> bool {
     else {
         return true;
     };
-    // After an unmount the mount directory can disappear or survive as an
-    // empty directory on the host filesystem. Neither proves a file was deleted.
     let Ok(base_metadata) = fs::metadata(base) else {
         return false;
     };

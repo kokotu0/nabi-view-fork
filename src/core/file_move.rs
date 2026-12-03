@@ -1,4 +1,3 @@
-//! No-clobber moves of regular files. Run on a worker, including volume copies.
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -76,8 +75,6 @@ fn move_one(source: &Path, folder: &Path) -> io::Result<()> {
             "A file already exists at the destination; it was not overwritten.",
         ));
     }
-    // Hard linking is atomic, refuses any existing name, and preserves metadata.
-    // Volumes/filesystems without hard links use a fully staged copy instead.
     match fs::hard_link(source, &target) {
         Ok(()) => {
             if !same_file(&metadata, &fs::symlink_metadata(&target)?) {

@@ -6,7 +6,6 @@
 #include <shlwapi.h>
 #include <cstdio>
 
-// Exercise the real COM DLL without writing any registration or user settings.
 int wmain(int argc, wchar_t **argv) {
     if (argc != 3) return 2;
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 3;
@@ -46,7 +45,6 @@ int wmain(int argc, wchar_t **argv) {
     if (FAILED(preview->Unload()) || IsWindow(child)) return 16;
     preview->Release(); thumbnail->Release(); initialize->Release();
     DestroyWindow(parent);
-    // The decoder DLL remains resident by contract until this isolated process exits.
     CoUninitialize();
     std::puts("COM thumbnail, preview window, and resource cleanup passed without registration.");
     return 0;

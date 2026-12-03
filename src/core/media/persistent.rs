@@ -1,6 +1,3 @@
-//! Encoding disposable cache files never holds up the next visible decode.
-//! A small priority queue keeps recent results instead of dropping every
-//! output that arrives while one file is being written.
 use super::Frame;
 use crate::core::disk_cache::{Cache, Key};
 use std::{
@@ -8,10 +5,8 @@ use std::{
     thread,
 };
 
-/// Queued outputs at most. Each holds one display frame (≤ 24 MiB RGBA).
 const CAPACITY: usize = 8;
 
-/// Which output survives when the queue is full: higher is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Priority {
     Prefetch,
@@ -34,8 +29,6 @@ struct Queue {
     closed: bool,
 }
 
-/// Admission decision for a full or duplicate queue, decided before cloning
-/// pixels so a slow disk costs the decoders nothing.
 #[derive(Debug, PartialEq, Eq)]
 enum Admit {
     Skip,
@@ -58,8 +51,6 @@ fn admit(
     if items.len() < CAPACITY {
         return Admit::Append;
     }
-    // Evict the oldest entry of the lowest priority; a newer result of equal
-    // priority is closer to where the viewer is now.
     let (index, lowest) = items
         .iter()
         .enumerate()
@@ -93,7 +84,6 @@ impl Writer {
                             if q.closed {
                                 return;
                             }
-                            // Highest priority first, oldest among equals.
                             if let Some(index) = q
                                 .items
                                 .iter()
@@ -141,7 +131,6 @@ impl Writer {
         changed.notify_all();
     }
 
-    /// Blocks until every queued output is written.
     #[cfg(test)]
     pub fn flush(&self) {
         let (queue, changed) = &*self.0;
@@ -201,7 +190,6 @@ mod tests {
         }
         writer.flush();
         drop(writer);
-        // A new value stands in for the next process: nothing in memory.
         let restarted = Cache::new(cache.root().to_owned(), 64 * 1024 * 1024);
         for source in &sources {
             let loaded = restarted
@@ -229,7 +217,6 @@ mod tests {
             queued.push((Priority::Prefetch, key, &cache));
         }
         assert_eq!(queued.len(), CAPACITY);
-        // The oldest prefetch output makes room for anything at least as useful.
         assert_eq!(
             admit(&queued, Priority::Visible, &keys[CAPACITY], &cache),
             Admit::Replace(1)

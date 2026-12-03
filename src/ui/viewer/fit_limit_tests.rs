@@ -84,8 +84,6 @@ fn batch(root: &Path, copies: Arc<AtomicUsize>) -> ImportBatch {
 
 #[test]
 fn cold_first_ui_open_uses_viewport_cache_without_copying_small_original() {
-    // These physical-pixel buckets differ from both the 2048 fallback and
-    // each other. Mobile includes its safe area and the reserved viewer bars.
     for (mobile, size, ppp, insets, expected) in [
         (false, egui::vec2(1440., 900.), 2., [0.; 4], 3072),
         (true, egui::vec2(1024., 1366.), 2., [48., 0., 40., 0.], 2560),
@@ -124,8 +122,6 @@ fn cold_first_ui_open_uses_viewport_cache_without_copying_small_original() {
         );
         let mut first = input(size, ppp, insets, &ctx);
         first.dropped_files.push(Arc::new(Dropped(path.clone())));
-        // This opens and submits work inside the first real ui(), before
-        // canvas(). A late-only fit update misses the preseeded cache.
         draw(&mut app, &ctx, first);
         assert_eq!(app.fit_limit, expected);
         let requested = app.tickets[0]
@@ -152,8 +148,6 @@ fn cold_first_ui_open_uses_viewport_cache_without_copying_small_original() {
         assert_eq!(copies.load(Ordering::Relaxed), 0);
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
 
-        // A larger viewport updates the bucket but never re-decodes an image
-        // whose original pixels already fit in the retained display texture.
         for _ in 0..2 {
             draw(
                 &mut app,
@@ -221,8 +215,6 @@ fn empty_viewport_and_canvas_share_safe_area_chrome_and_pixel_scale() {
         draw(&mut app, &ctx, input(size, ppp, insets, &ctx));
         assert!(app.files.is_empty());
         assert_eq!(app.fit_limit, expected);
-        // Canvas itself must calculate the identical bucket before its empty
-        // files early return, independently of the early app UI update.
         let _ = ctx.run_ui(input(size, ppp, insets, &ctx), |ui| {
             app.fit_limit = 1024;
             app.canvas(ui);
@@ -244,7 +236,6 @@ fn initial_desktop_file_uses_known_native_size_before_first_ui() {
         .save(&path)
         .unwrap();
     let ctx = egui::Context::default();
-    // This is the viewport information eframe injects before AppCreator.
     ctx.input_mut(|input| {
         input.pixels_per_point = 2.;
         input

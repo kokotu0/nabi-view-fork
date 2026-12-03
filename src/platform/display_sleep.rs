@@ -1,4 +1,3 @@
-//! Process-scoped idle display inhibition; never changes OS power preferences.
 use eframe::egui;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -23,9 +22,6 @@ impl DisplaySleep {
                 let (sender, commands) = mpsc::channel();
                 let (results, receiver) = mpsc::channel();
                 let ctx = ctx.clone();
-                // Windows execution state belongs to the calling thread. Keep
-                // acquisition, release and the lifetime on this same worker.
-                // Linux D-Bus calls must not block image display or UI input.
                 match std::thread::Builder::new()
                     .name("display-sleep".into())
                     .spawn(move || {
@@ -79,7 +75,6 @@ fn run_worker<G>(
         };
         report(enabled, result);
     }
-    // Dropping the owner closes the channel and releases the native request.
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
@@ -129,7 +124,6 @@ mod platform {
 #[cfg(all(target_os = "linux", not(test)))]
 use linux_bus as platform;
 
-// Compile the Linux D-Bus adapter in native Unix tests without opening a bus.
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
 #[cfg_attr(test, allow(dead_code))]
 mod linux_bus {
@@ -163,7 +157,6 @@ mod linux_bus {
                 let result: zbus::Result<u32> = async {
                     let proxy = Proxy::new(&connection, service.0, service.1, service.0).await?;
                     if service == GNOME {
-                        // Inhibit becoming idle, not logout or explicit suspend.
                         proxy
                             .call(
                                 "Inhibit",
@@ -205,7 +198,6 @@ mod linux_bus {
                     let _: zbus::Result<()> = proxy.call(self.service.2, &(self.cookie,)).await;
                 }
             });
-            // The dedicated bus connection also releases inhibition on exit.
         }
     }
 }
@@ -242,7 +234,6 @@ mod platform {
 
 #[cfg(test)]
 mod platform {
-    // Headless UI tests must not alter the machine's power state.
     pub fn acquire() -> Result<(), String> {
         Ok(())
     }

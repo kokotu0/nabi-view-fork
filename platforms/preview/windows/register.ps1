@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param([switch]$Uninstall)
 $ErrorActionPreference='Stop'
-# Explicit per-user registration for the portable package. MSIX uses its manifest.
 $clsid='{6B130EF4-E2C7-4BFD-A5A9-62CD3BF82F40}'
 $base='HKCU:\Software\Classes'
 $class="$base\CLSID\$clsid"
@@ -31,7 +30,6 @@ if ($Uninstall) {
     Set-Item -LiteralPath $class -Value 'NABI View preview'
     Set-Item -LiteralPath "$class\InprocServer32" -Value $dll
     New-ItemProperty -LiteralPath "$class\InprocServer32" -Name ThreadingModel -Value Apartment -PropertyType String -Force | Out-Null
-    # Windows' low-integrity preview surrogate. Do not opt out of isolation.
     New-ItemProperty -LiteralPath $class -Name AppID -Value '{6D2B5079-2F0B-48DD-AB7F-97CEC514D30B}' -PropertyType String -Force | Out-Null
     New-Item -Path $handlers -Force | Out-Null
     New-ItemProperty -LiteralPath $handlers -Name $clsid -Value 'NABI View preview' -PropertyType String -Force | Out-Null
@@ -39,7 +37,6 @@ if ($Uninstall) {
         foreach ($interface in $interfaces) {
             $path="$base\.$extension\shellex\$interface"
             $existing=DefaultValue $path
-            # Respect existing providers, including machine-wide registration.
             $effective=DefaultValue "Registry::HKEY_CLASSES_ROOT\.$extension\shellex\$interface"
             if (($existing -and $existing -ne $clsid) -or ($effective -and $effective -ne $clsid)) {
                 Write-Output "Kept existing .$extension handler $interface"

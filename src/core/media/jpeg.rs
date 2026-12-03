@@ -1,18 +1,10 @@
-//! Reduced-size JPEG decoding. The DCT is evaluated at 1/2, 1/4 or 1/8 scale,
-//! so a thumbnail or a screen-sized view never materializes every source pixel.
 use super::{CancelReader, Frame, MAX_DECODE_BYTES, MAX_PIXELS, finish_still, output_size};
 use image::{DynamicImage, GrayImage, RgbImage};
 use jpeg_decoder::{CodingProcess, Decoder, PixelFormat};
 use std::{fs, io::BufReader, path::Path};
 
-/// Source pixels accepted when the decoded buffer is reduced. Progressive and
-/// full-size decoding keep the general `MAX_PIXELS` limit, because they hold
-/// coefficients or pixels at the source resolution.
 pub(super) const MAX_SCALED_PIXELS: u64 = 256_000_000;
 
-/// `Ok(None)` leaves the file to the general decoder: no reduction is possible
-/// (a full-size request), or the stream is a kind this path does not convert
-/// (CMYK, 16-bit, lossless, damaged), whose errors the general decoder reports.
 pub(super) fn decode_scaled(
     path: &Path,
     max_side: u32,
@@ -41,9 +33,6 @@ pub(super) fn decode_scaled(
         _ => return Ok(None),
     }
     let [out_w, out_h] = output_size(w, h, max_side);
-    // The decoder picks the smallest factor still covering the request in one
-    // axis. A request above half size decodes at full size: keep that on the
-    // general decoder, which is faster at 1:1.
     if out_w > w.div_ceil(2) && out_h > h.div_ceil(2) {
         return Ok(None);
     }

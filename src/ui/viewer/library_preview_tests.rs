@@ -132,9 +132,6 @@ fn cold_library_tap_never_enlarges_a_stale_representative_thumbnail() {
     let _phone = Phone;
     for size in [egui::vec2(390., 844.), egui::vec2(1180., 820.)] {
         let (_root, mut app, ctx, batch, target, old_thumbnail) = fixture();
-        // remember_page updates image without changing the previous thumbnail.
-        // A cold source has no current image key, so the row legitimately falls
-        // back to that representative image; the viewer must never enlarge it.
         let key = app.library.items[0].shown().unwrap().to_owned();
         let texture = app.library.thumbnails.textures.remove(&key).unwrap();
         app.library.items[0].key = None;
@@ -345,7 +342,6 @@ fn imported_page_and_content_must_match_before_retaining_a_display_preview() {
                     .unwrap()
                     .waiting_for_import
             );
-            // Folder sorting can still move the final focus after acceptance.
             let deadline = Instant::now() + Duration::from_secs(5);
             while app.listing.is_some() {
                 assert!(Instant::now() < deadline);

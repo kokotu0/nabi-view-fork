@@ -1,7 +1,5 @@
 use super::*;
 
-/// UI points per source pixel at 100%. Desktop images follow OS logical size,
-/// independently of egui's UI zoom; mobile keeps its backing-pixel zoom contract.
 fn image_points_per_pixel(ctx: &egui::Context) -> f32 {
     let native = if crate::app::is_mobile() {
         1.
@@ -41,8 +39,6 @@ impl Viewer {
     }
 
     pub(super) fn image_canvas(&self, screen: Rect) -> Rect {
-        // Mobile always reserves its bars outside fullscreen. Desktop hover
-        // reveals an overlay; explicit pin/Tab reserves space for chrome.
         let reserve_controls = if crate::app::is_mobile() {
             !self.fullscreen
         } else {
@@ -54,8 +50,6 @@ impl Viewer {
         self.unobstructed_rect(screen)
     }
 
-    /// Keep first-open requests and later painting on the same physical-pixel
-    /// bucket, including while the library is covering an empty viewer.
     pub(super) fn update_fit_limit(&mut self, screen: Rect, pixels_per_point: f32) {
         let size = self.image_canvas(screen).size();
         if !size.is_finite()
@@ -66,13 +60,10 @@ impl Viewer {
         {
             return;
         }
-        // Clamp before converting/bucketing so extreme or transient window
-        // dimensions cannot overflow. Small resizes keep the same request.
         let pixels = (size.max_elem() * pixels_per_point).clamp(1024., MAX_DECODE_SIDE as f32);
         self.fit_limit = (pixels.ceil() as u32).div_ceil(512) * 512;
     }
 
-    /// A fitted page (or spread) stays centered; only overflow needs panning.
     pub(super) fn images_can_pan(&self, canvas: Vec2, ctx: &egui::Context) -> bool {
         let (first, last) = self.focus_span();
         let slot = egui::vec2(canvas.x / if first == last { 1. } else { 2. }, canvas.y);
@@ -86,7 +77,6 @@ impl Viewer {
                         picture.original[1] as f32,
                     ));
                     let shown = size * self.image_scale(size, slot, ctx);
-                    // Ignore rounding noise at the exact fit boundary.
                     shown.x > slot.x + 0.001 || shown.y > slot.y + 0.001
                 })
         })
@@ -204,8 +194,6 @@ impl Viewer {
                     return;
                 }
                 if crate::app::is_mobile() {
-                    // Apply direct manipulation in this frame, including the
-                    // final touch-up position, before painting either page.
                     let reading = self.reading_metadata(ctx, &self.metadata_overlays(canvas));
                     self.touch_canvas(ctx, &response, reading);
                 }
@@ -225,8 +213,6 @@ impl Viewer {
                 self.transition_waiting = pending && !self.presentation.images.is_empty();
                 let image_transform = ImageTransform::from_settings(&self.settings);
                 if self.paint_mobile_swipe(ui, canvas, background) {
-                    // The retained outgoing frame and adjacent page move as a
-                    // unit. Normal painting resumes at the settled position.
                 } else if self.transition_waiting {
                     self.presentation.paint(
                         ui,
@@ -237,8 +223,6 @@ impl Viewer {
                     );
                 } else {
                     if !self.images_can_pan(canvas.size(), ctx) {
-                        // Also discard an old offset after zooming out or
-                        // enlarging the canvas, so it cannot return on zoom-in.
                         self.pan = Vec2::ZERO;
                         if matches!(self.canvas_drag, Some(CanvasDrag::Image { .. })) {
                             self.canvas_drag = None;
@@ -270,8 +254,6 @@ impl Viewer {
                             };
                             let mut rect = Rect::from_center_size(center + self.pan, shown);
                             if (factor * ppp - 1.).abs() < 0.0001 {
-                                // One source pixel per physical pixel: an odd
-                                // image size must not introduce half-pixel blur.
                                 rect = Rect::from_min_size(
                                     egui::pos2(
                                         (rect.min.x * ppp).round() / ppp,
@@ -348,8 +330,6 @@ impl Viewer {
                         image_transform,
                     };
                 }
-                // Apple EDR changes with display brightness, even while a photo is still.
-                // Only the pages and detail tiles actually presented need another sample.
                 #[cfg(not(any(windows, target_os = "linux")))]
                 if !self.settings_open
                     && self.presentation.images.iter().any(|image| {
@@ -360,19 +340,22 @@ impl Viewer {
                 }
                 let overlays = self.metadata_overlays(canvas);
                 let reading = self.reading_metadata(ctx, &overlays);
-                if self.inspector.open
-                    && !self.transition_waiting
+                if !self.transition_waiting
                     && !self.settings_open
                     && !source_refreshing
+                    && (self.inspector.open || !pending)
                 {
                     let visible: Vec<_> = ids.iter().map(|&i| self.files[i].as_path()).collect();
-                    self.inspector.configure(
-                        self.settings.metadata_font_size,
-                        self.settings.reduce_motion,
-                    );
-                    let copied = self.inspector.show(ui, &overlays, &visible);
-                    if copied {
-                        self.show_toast(ctx, tr("copied"));
+                    self.inspector.observe(ctx, &visible);
+                    if self.inspector.open {
+                        self.inspector.configure(
+                            self.settings.metadata_font_size,
+                            self.settings.reduce_motion,
+                        );
+                        let copied = self.inspector.show(ui, &overlays);
+                        if copied {
+                            self.show_toast(ctx, tr("copied"));
+                        }
                     }
                 }
                 if crate::app::is_mobile() {
@@ -393,27 +376,40 @@ impl Viewer {
                         && self.zoom_input.is_none()
                         && !ctx.any_popup_open()
                     {
-                        // Use each event's modifiers, not the final keyboard state or
-                        // egui's smoothed scroll/zoom delta. Show the 100% stop even
-                        // when several wheel events arrive together in one frame.
                         let mut stopped_at_actual = false;
                         for event in ctx.input(|i| i.events.clone()) {
                             match event {
                                 egui::Event::MouseWheel {
                                     delta, modifiers, ..
-                                } if delta.y.is_finite() && delta.y != 0. => {
+                                } => {
+                                    let scroll = if modifiers.shift && delta.y == 0. {
+                                        delta.x
+                                    } else {
+                                        delta.y
+                                    };
+                                    if !scroll.is_finite() || scroll == 0. {
+                                        continue;
+                                    }
                                     let mouse = &self.settings.mouse;
                                     let action = if modifiers.ctrl || modifiers.command {
                                         &mouse.primary_wheel
+                                    } else if modifiers.shift {
+                                        &mouse.shift_wheel
                                     } else {
                                         &mouse.wheel
                                     };
-                                    let up = (delta.y > 0.) != mouse.reverse_wheel;
+                                    let up = (scroll > 0.) != mouse.reverse_wheel;
                                     match action.as_str() {
                                         "zoom" if !stopped_at_actual => {
                                             stopped_at_actual = self.wheel_zoom(ctx, up);
                                         }
                                         "page" => self.move_page(ctx, !up),
+                                        "select-page" => {
+                                            self.run(
+                                                if up { "check-prev" } else { "check-next" },
+                                                ctx,
+                                            );
+                                        }
                                         _ => {}
                                     }
                                 }
@@ -434,7 +430,6 @@ impl Viewer {
         }
     }
 
-    /// What a primary-button drag does with these modifiers held.
     fn drag_action(&self, modifiers: egui::Modifiers) -> &str {
         let mouse = &self.settings.mouse;
         if modifiers.ctrl || modifiers.command {
@@ -444,7 +439,6 @@ impl Viewer {
         }
     }
 
-    /// Whether a point is on a visible part of a shown image, not the background.
     fn over_image(&self, point: egui::Pos2) -> bool {
         self.presentation
             .images
@@ -452,7 +446,6 @@ impl Viewer {
             .any(|image| image.rect.intersect(image.clip).contains(point))
     }
 
-    /// Runs the action assigned to a mouse click: the menu, nothing, or a command.
     pub(super) fn mouse_click(&mut self, ctx: &egui::Context, action: &str) {
         self.canvas_drag = None;
         self.release_held_input();
@@ -528,7 +521,6 @@ impl Viewer {
                                 pan_origin: self.pan,
                             })
                         }
-                        // Fitted images and the background move the window.
                         "pan" | "window" => window,
                         _ => None,
                     };

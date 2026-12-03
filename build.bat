@@ -1,11 +1,8 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-rem The current OS/CPU builds directly with cargo. Other targets, cross-rs and
-rem the interactive menu share build.sh with macOS/Linux through Git for Windows.
 call "%~dp0build\windows-env.bat"
 if errorlevel 1 exit /b %errorlevel%
 set "NABI_PAUSE="
-rem Keep a double-clicked build's result visible.
 if "%~1"=="" set "NABI_PAUSE=1"
 
 where rustc >nul 2>nul
@@ -31,7 +28,6 @@ if /i "%~1"=="--package-only" goto action_package_only
 if /i "%~1"=="--dry-run" (set "NABI_DRY_RUN=1" & goto next)
 if /i "%~1"=="-y" goto next
 if /i "%~1"=="--yes" goto next
-rem Other targets and options (help, --cross, --interactive, ...) use build.sh.
 goto shell
 :parse_target
 if /i "%~2"=="native" (shift & goto next)
@@ -44,13 +40,11 @@ goto set_action
 set "NABI_NEXT=binary"
 goto set_action
 :action_package
-rem Windows packages are ZIP files, so --package matches --full.
 set "NABI_NEXT=full"
 goto set_action
 :action_package_only
 set "NABI_NEXT=package-only"
 :set_action
-rem build.sh reports conflicting actions.
 if defined NABI_ACTION goto shell
 set "NABI_ACTION=%NABI_NEXT%"
 :next
@@ -74,7 +68,6 @@ if "%NABI_HOST:~0,7%"=="x86_64-" call :need nasm || goto failed
 if "%NABI_ACTION%"=="binary" goto compile
 :check_python
 call :find_python || goto failed
-rem notices.py inventories all locked platforms, not just the selected target.
 cargo fetch --locked || goto failed
 if "%NABI_ACTION%"=="package-only" goto package
 :compile
@@ -134,7 +127,6 @@ echo Error: %1 was not found. Install it and add its executable directory to PAT
 exit /b 1
 
 :find_python
-rem Packaging requires Python 3.9+ (override with PYTHON=C:\path\to\python.exe).
 if defined PYTHON (set NABI_PYTHON="%PYTHON%"& goto check_version)
 set "NABI_PYTHON=python"
 call :python_ok && exit /b 0

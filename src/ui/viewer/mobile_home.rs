@@ -1,4 +1,3 @@
-//! Mobile start destination. Returning home retains the completed photo cache.
 use super::*;
 
 impl Viewer {
@@ -27,8 +26,6 @@ impl Viewer {
         }
     }
 
-    /// Explicit navigation, never a toggle. Pending opens may not take the
-    /// screen back from home; already complete images remain available to reuse.
     pub(super) fn open_mobile_home(&mut self, ctx: &egui::Context) {
         if !self.source_list_pending() {
             self.remember_page();

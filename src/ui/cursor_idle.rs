@@ -1,4 +1,3 @@
-//! Hide only this window's cursor; repaint once when the idle deadline expires.
 use eframe::egui::{self, CursorIcon, Event};
 use std::time::Duration;
 
@@ -22,7 +21,6 @@ impl CursorIdle {
                         self.last_position = Some(*position);
                     }
                     Event::MouseMoved(delta) => moved |= *delta != egui::Vec2::ZERO,
-                    // Native focus may change twice before egui delivers a frame.
                     Event::WindowFocused(true) if fullscreen => self.fullscreen_visibility = None,
                     _ => {}
                 }
@@ -33,9 +31,6 @@ impl CursorIdle {
                     Event::PointerMoved(_) | Event::PointerButton { .. } | Event::MouseWheel { .. }
                 )
             });
-            // Focus changes can discard egui's hover position until the next
-            // movement. Keep the fullscreen idle deadline independently, and
-            // do not count synthetic button releases or repeated positions.
             let reset = if fullscreen {
                 input.focused && moved
             } else {
@@ -48,7 +43,6 @@ impl CursorIdle {
         });
     }
 
-    /// Apply after all widgets so their hover cursors cannot override hiding.
     pub fn apply(&mut self, ctx: &egui::Context, delay_ms: u32, fullscreen: bool) {
         let (now, focused) = ctx.input(|input| (input.time, input.focused));
         let mut hidden = false;
@@ -61,9 +55,6 @@ impl CursorIdle {
                 ctx.request_repaint_after(Duration::from_secs_f64(remaining));
             }
         }
-        // egui-winit ignores cursor icons while its pointer position is absent.
-        // A window-local command also restores hiding after keyboard refocus,
-        // without waiting for a new mouse movement to establish that position.
         let visibility = fullscreen.then_some(!hidden);
         if visibility != self.fullscreen_visibility {
             ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(!hidden));

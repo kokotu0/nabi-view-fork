@@ -1,7 +1,5 @@
 #import <AppKit/AppKit.h>
 
-// One viewer window per process. Stay on the current desktop instead of creating
-// a native full-screen Space, which can blank other screens via system settings.
 @interface NabiFullscreen : NSObject
 @property(nonatomic, weak) NSWindow *window;
 @property(nonatomic) NSRect savedFrame;

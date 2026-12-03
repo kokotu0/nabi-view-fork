@@ -56,7 +56,7 @@ fn with_chunks(chunks: Vec<Vec<u8>>) -> Vec<u8> {
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
     let mut png = png.into_inner();
-    let end = png.split_off(png.len() - 12); // All inserted chunks come after IDAT.
+    let end = png.split_off(png.len() - 12);
     for c in chunks {
         png.extend(c);
     }
@@ -141,4 +141,20 @@ fn oversized_and_malformed_text_reports_limits_and_preserves_later_fields() {
             .iter()
             .any(|(k, v)| k == "PNG zTXt · workflow" && v.len() == FIELD_LIMIT)
     );
+}
+
+#[test]
+fn damaged_png_workflow_is_never_exported_even_with_valid_looking_json() {
+    let path = tempfile::tempdir().unwrap();
+    let image = path.path().join("workflow.png");
+    let value = br#"{"version":0.4,"nodes":[{"id":1,"type":"Test"}]}"#;
+    let mut damaged = chunk(b"tEXt", &[&b"workflow\0"[..], value].concat());
+    *damaged.last_mut().unwrap() ^= 1;
+    for record in [damaged, chunk(b"zTXt", b"workflow\0\0broken")] {
+        fs::write(&image, with_chunks(vec![record])).unwrap();
+        assert!(matches!(
+            workflow::extract(&read(&image).unwrap()),
+            Some(Err(()))
+        ));
+    }
 }

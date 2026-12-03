@@ -12,8 +12,6 @@ pub(super) struct FileJob {
 pub(super) enum UndoEntry {
     Selection(HashSet<PathBuf>),
     Trash(Vec<TrashEntry>),
-    // Reserve the command's place while its worker runs. A restore keeps the
-    // original batch here until we know which entries still need a retry.
     Pending(Option<Vec<TrashEntry>>),
 }
 
@@ -27,15 +25,12 @@ enum FileResult {
     Renamed(crate::core::file_rename::RenameResult),
 }
 
-/// Consecutive check-navigation commands share an anchor and selection intent,
-/// including when the commands are rebound to keys without Shift or to a mouse.
 pub(super) struct CheckNavigation {
     anchor: (usize, usize),
     focus: (usize, usize),
     layout: (bool, bool, bool, Vec2),
     range: std::ops::Range<usize>,
     check: bool,
-    // Only visited paths are saved; shrinking restores their pre-gesture state.
     before: HashMap<PathBuf, bool>,
 }
 
@@ -129,7 +124,6 @@ impl Viewer {
             return;
         }
         if self.listing.is_some() {
-            // Decide the intent only after the complete folder list is available.
             if self.pending_steps.len() < MAX_PENDING_STEPS {
                 self.pending_steps.push((forward, NavigationStep::Check));
             }
@@ -160,7 +154,6 @@ impl Viewer {
                     .all(|path| self.checked.contains(path)),
                 before: HashMap::new(),
             });
-        // A selection is a linear range. Ordinary navigation can still wrap.
         let next = if forward && last + 1 < self.files.len() {
             last + 1
         } else if !forward && first > 0 {
@@ -173,7 +166,6 @@ impl Viewer {
         let range = selection.anchor.0.min(selection.focus.0)
             ..selection.anchor.1.max(selection.focus.1) + 1;
         let previous = &selection.range;
-        // Touch only the changed edges, not every page in an expanding range.
         for index in (previous.start..previous.end.min(range.start))
             .chain(previous.start.max(range.end)..previous.end)
         {
@@ -224,7 +216,6 @@ impl Viewer {
         ctx.request_repaint();
     }
 
-    /// A mobile re-tap checks only that thumbnail, including within a spread.
     pub(super) fn toggle_thumbnail_check(&mut self, ctx: &egui::Context, index: usize) {
         self.check_navigation = None;
         if self.mobile_swipe.take().is_some() {
@@ -319,7 +310,6 @@ impl Viewer {
                 self.files[first..=last].to_vec()
             }
         } else {
-            // Stable list order makes the undo batch deterministic, including spreads.
             self.files
                 .iter()
                 .filter(|p| self.checked.contains(*p))
@@ -334,7 +324,6 @@ impl Viewer {
         paths
     }
 
-    /// Runs file work off the UI thread; `poll_file_job` collects its result.
     fn spawn_file_job(
         &mut self,
         ctx: &egui::Context,
@@ -486,7 +475,6 @@ impl Viewer {
                 if let Some(dialog) = &mut self.rename_dialog {
                     dialog.progress = Some(receiver);
                 }
-                // Ignore snapshots and decode replies from before/during staging.
                 self.folder_watch = None;
                 self.listing = None;
                 for slot in 0..2 {
@@ -692,8 +680,6 @@ impl Viewer {
                     .cloned()
                     .collect();
                 if !restored.is_empty() {
-                    // Restored checks must be usable, even if random mode was
-                    // enabled while the worker was restoring the files.
                     if self.random {
                         self.toggle_random();
                     }
@@ -718,8 +704,6 @@ impl Viewer {
                 )
             }
         };
-        // Retire stale watcher snapshots taken before the operation completed.
-        // Preserve the current checks/focus rather than reopening the folder.
         if same_folder && let Some(folder) = &self.folder {
             self.listing = Some(self.media.request_folder(folder.clone()));
             self.folder_watch = self.listing;
@@ -1062,7 +1046,6 @@ mod tests {
             vec![app.files[0].clone(), app.files[2].clone()]
         );
 
-        // Ordinary navigation ends the range and retains its wrapping behavior.
         app.run("prev", &ctx);
         assert_eq!(app.focus_index, 2);
         app.run("check-prev", &ctx);

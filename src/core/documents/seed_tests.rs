@@ -102,6 +102,6 @@ fn seed_selection_never_substitutes_another_explicit_page_or_publishes_partial_m
     assert_eq!(batch.snapshot_seed().unwrap().first(), batch.first());
     assert!(!source.join(SOURCE_MARKER).exists());
     let prepared = batch.prepare_source_commit().unwrap();
-    drop(prepared); // Cancel between slow serialization/fsync and publication.
+    drop(prepared);
     assert!(!source.join(SOURCE_MARKER).exists());
 }

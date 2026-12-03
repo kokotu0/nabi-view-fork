@@ -1,4 +1,3 @@
-// API review 2026-11-09: https://developer.android.com/training/secure-file-sharing/setup-sharing
 package saro.nabi.view;
 
 import android.content.ContentProvider;
@@ -15,7 +14,6 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.Locale;
 
-/** Read-only access to the viewer's own cached copies, granted per share intent. */
 public final class NabiFileProvider extends ContentProvider {
     static Uri uriFor(Context context, File file) throws IOException {
         String root = context.getCacheDir().getCanonicalPath() + File.separator;

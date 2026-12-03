@@ -1,5 +1,3 @@
-//! Retain an exact, already decoded PhotoKit page across a native reopen.
-//! A library row's representative thumbnail is never a display image.
 use super::*;
 
 #[cfg(test)]
@@ -46,8 +44,6 @@ impl Viewer {
     #[cfg(any(target_os = "ios", test))]
     fn exact_photo_preview(&self, target: &Path) -> Option<OpeningPreview> {
         let (source, id) = crate::core::documents::source_identity(target)?;
-        // A collection request has no selected page yet. Its current page or
-        // representative row image must not decide what the user will open.
         if target == source || !crate::core::photo_library::is_ios(&id) {
             return None;
         }
@@ -67,8 +63,6 @@ impl Viewer {
         })
     }
 
-    /// Keep the exact current display page only while its provider identity is
-    /// still valid. The caller has verified full authorization.
     #[cfg(any(target_os = "ios", test))]
     pub(in crate::ui::viewer) fn preserve_current_photo_preview(&mut self, target: &Path) {
         let Some(selection) = self.mobile_selection.as_ref() else {
@@ -182,7 +176,6 @@ impl Viewer {
         }
     }
 
-    /// Returns true while the read-only preview covers the library/viewer.
     pub(super) fn library_opening_preview_window(&mut self, ctx: &egui::Context) -> bool {
         if !self.library.opening_preview_active() {
             return false;
@@ -200,8 +193,6 @@ impl Viewer {
             return false;
         }
         if !preview.waiting_for_import {
-            // Import acceptance closes the list. Keep this through local scan
-            // and decode, then reveal only this request's actual image.
             if !self.files.is_empty() && self.listing.is_none() {
                 let (first, last) = self.focus_span();
                 if self.files[first..=last]
@@ -235,7 +226,6 @@ impl Viewer {
         let transform = ImageTransform::from_settings(&self.settings);
         let id = egui::Id::unique("library");
         let mut close = false;
-        // Reuse the already measured library area, without its entry fade-in.
         let modal = egui::Modal::new(id)
             .area(
                 egui::Modal::default_area(id)

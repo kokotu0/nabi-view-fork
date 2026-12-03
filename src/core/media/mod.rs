@@ -49,8 +49,6 @@ pub fn is_supported(path: &Path) -> bool {
         })
 }
 
-/// Immediate image-file candidates, without decoding pixels or entering subfolders.
-/// Directory names with image extensions and broken links are not image files.
 pub(crate) fn images_in_folder(dir: &Path) -> io::Result<impl Iterator<Item = PathBuf>> {
     Ok(fs::read_dir(dir)?
         .filter_map(Result::ok)
@@ -71,7 +69,6 @@ pub struct Frame {
     pub original_size: [u32; 2],
 }
 
-/// A complete folder snapshot and current files whose cached contents are stale.
 pub struct FolderUpdate {
     pub files: Vec<PathBuf>,
     pub changed: Vec<PathBuf>,
@@ -103,7 +100,6 @@ pub enum MediaEvent {
         path: PathBuf,
         result: Result<FolderUpdate, String>,
     },
-    /// A disk-only prefetch: the display entry is on disk, no pixels returned.
     Warmed {
         id: u64,
         path: PathBuf,
@@ -111,19 +107,12 @@ pub enum MediaEvent {
     },
 }
 
-/// Order of speculative work, most urgent first. Jobs sharing a decoder run
-/// in this order; `Lead` and above keep running when the current page changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Urgency {
-    /// A strip thumbnail currently on screen.
     VisibleThumbnail,
-    /// The next page or spread in the reading direction.
     Lead,
-    /// Thumbnails around the current page.
     RangeThumbnail,
-    /// The page or spread just behind the current one.
     Opposite,
-    /// Further pages of the working set.
     #[default]
     Ahead,
 }
@@ -133,12 +122,9 @@ struct Job {
     path: PathBuf,
     max_side: u32,
     urgency: Urgency,
-    /// Decode only to fill the disk cache; skip when an entry already exists.
     disk_only: bool,
 }
 
-/// Display cache sizes. A request decodes at the smallest tier that covers it
-/// (larger requests keep their own size), so a resized window hits the cache.
 const DISPLAY_TIERS: [u32; 3] = [1024, 2048, 4096];
 
 pub(crate) fn display_tier(max_side: u32) -> u32 {
@@ -148,8 +134,6 @@ pub(crate) fn display_tier(max_side: u32) -> u32 {
         .unwrap_or(max_side)
 }
 
-/// Thumbnails that reduced JPEG decoding serves run on their own decoder, so
-/// at most two full-size decodes (visible and background) overlap.
 fn reduced_thumbnail(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -175,15 +159,12 @@ struct Shared {
     current: [AtomicU64; 5],
     visible_epoch: AtomicU64,
     thumbnail_epoch: AtomicU64,
-    /// Folder generation listed once without the change poll.
     unwatched: AtomicU64,
     next_id: AtomicU64,
     disk_cache: Mutex<Option<crate::core::disk_cache::Cache>>,
     folder_stamps: Mutex<(u64, HashMap<PathBuf, FileSortMetadata>)>,
 }
 
-/// Visible images and speculative work each have one decoder. A slow thumbnail
-/// cannot hold the current page behind a non-interruptible codec call.
 pub struct Media(Arc<Shared>);
 
 impl Media {
@@ -210,8 +191,6 @@ impl Media {
         self.submit(FOLDER_SLOT, dir, 0, Urgency::VisibleThumbnail, false)
     }
 
-    /// Stops polling folder generation `id` after its listing. Mobile imports
-    /// are app-owned copies: provider changes arrive as a new import instead.
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub fn stop_folder_watch(&self, id: u64) {
         let _q = self.0.queues.lock().unwrap();
@@ -219,8 +198,6 @@ impl Media {
         self.0.changed.notify_all();
     }
 
-    /// Memory-only metadata captured by the folder worker. Call on folder
-    /// events, not every frame; stale folder generations cannot leak across tabs.
     pub(crate) fn folder_stamps(&self, id: u64) -> HashMap<PathBuf, FileSortMetadata> {
         let snapshot = self.0.folder_stamps.lock().unwrap();
         if snapshot.0 == id {
@@ -252,14 +229,10 @@ impl Media {
         self.submit(PREFETCH_SLOT, path, max_side, urgency, false)
     }
 
-    /// Fills the disk cache for a page outside the memory working set.
-    /// Answers with `MediaEvent::Warmed` in the prefetch slot.
     pub fn request_disk_warm(&self, path: PathBuf, max_side: u32, urgency: Urgency) -> u64 {
         self.submit(PREFETCH_SLOT, path, max_side, urgency, true)
     }
 
-    /// Fills the shared thumbnail store for a page that is not on screen.
-    /// Answers with `MediaEvent::Warmed` in the thumbnail slot.
     pub fn request_thumbnail_warm(&self, path: PathBuf) -> u64 {
         self.submit(
             THUMB_SLOT,
@@ -270,7 +243,6 @@ impl Media {
         )
     }
 
-    /// Share of the disk cache limit in use, when this process knows it.
     pub(crate) fn disk_cache_share(&self) -> Option<f64> {
         let cache = self.0.disk_cache.lock().unwrap().clone()?;
         let bytes = cache.estimated_bytes()?;
@@ -308,8 +280,6 @@ impl Media {
         if slot < FOLDER_SLOT {
             self.0.visible_epoch.fetch_add(1, AtomicOrdering::Relaxed);
         }
-        // Only an on-screen thumbnail that shares the background decoder
-        // interrupts speculative display work; reduced JPEGs run beside it.
         if slot == THUMB_SLOT && urgency == Urgency::VisibleThumbnail && !reduced_thumbnail(&path) {
             self.0.thumbnail_epoch.fetch_add(1, AtomicOrdering::Relaxed);
         }
@@ -354,7 +324,6 @@ impl Drop for Media {
 enum DecodeLane {
     Visible,
     Background,
-    /// Reduced JPEG thumbnails only, beside the full-size background decoder.
     Thumbnail,
 }
 
@@ -367,8 +336,6 @@ impl DecodeLane {
                 .min()
                 .map(|(_, slot)| slot);
         }
-        // Do not start more speculative work while either current page is
-        // pending/running. Only work already in a codec may overlap.
         if queues.visible_active || queues.pending[..FOLDER_SLOT].iter().any(Option::is_some) {
             return None;
         }
@@ -393,7 +360,6 @@ fn spawn_decode_workers<F>(shared: &Arc<Shared>, ctx: &egui::Context, decode_fra
 where
     F: Fn(&Path, u32, &dyn Fn() -> bool) -> Result<Frame, String> + Send + Sync + 'static,
 {
-    // One disk writer with a small priority queue serves both decoders.
     let writer = Arc::new(persistent::Writer::new());
     let decode_frame = Arc::new(decode_frame);
     for lane in [
@@ -456,8 +422,6 @@ fn worker<F>(
         };
         let id = job.id;
         let live = || shared.current[slot].load(AtomicOrdering::Relaxed) == id;
-        // The on-screen strip and the next page keep their decoder; wider
-        // speculative work yields the CPU and resumes later.
         let preemptible = slot >= THUMB_SLOT && job.urgency > Urgency::Lead;
         let preempted = || {
             preemptible
@@ -469,7 +433,6 @@ fn worker<F>(
             #[cfg(any(target_os = "ios", target_os = "android", test))]
             let provider_thumbnail =
                 slot == THUMB_SLOT && crate::core::documents::has_provider_thumbnail(&job.path);
-            // Still wanted, regardless of preemption: a finished result is kept.
             let usable = || {
                 live() && {
                     #[cfg(any(target_os = "ios", target_os = "android", test))]
@@ -483,8 +446,6 @@ fn worker<F>(
                 }
             };
             let active = || usable() && !preempted();
-            // Current authorized provider metadata can identify a display cache
-            // without copying its original. Other providers retain local keys.
             #[cfg(any(target_os = "ios", target_os = "android", test))]
             if !provider_thumbnail
                 && !matches!(
@@ -498,26 +459,19 @@ fn worker<F>(
             let provider_thumbnail = false;
             let cache = shared.disk_cache.lock().unwrap().clone();
             let cache_current = || *shared.disk_cache.lock().unwrap() == cache;
-            // Display work decodes at a fixed tier, so resizing the window
-            // reuses entries; thumbnails keep their own small size.
             let side = if slot == THUMB_SLOT {
                 job.max_side
             } else {
                 display_tier(job.max_side)
             };
-            // Strip thumbnails live in the library's thumbnail store, so a page
-            // and the cover of its recent/bookmark entry decode only once.
             let thumbnail = cache
                 .as_ref()
                 .filter(|_| slot == THUMB_SLOT && !provider_thumbnail)
                 .and_then(|cache| {
-                    // An archive page keys by `archive/inner`, like library covers.
                     let logical = crate::core::archive::logical_page(&job.path);
                     crate::core::library::thumbnail_key(logical.as_deref().unwrap_or(&job.path))
                         .map(|key| (cache.thumbnail_dir(), key, cache.current_generation()))
                 });
-            // Cache reads take no lock, so the visible lane never waits for
-            // (or skips the cache because of) background writes and pruning.
             let cache_key = cache
                 .as_ref()
                 .filter(|_| slot != THUMB_SLOT || provider_thumbnail)
@@ -557,8 +511,6 @@ fn worker<F>(
                     .zip(cache_key.as_ref())
                     .and_then(|(cache, key)| cache.load(key))
                     .or_else(|| {
-                        // A larger tier from a bigger window is better than
-                        // decoding the original again.
                         let cache = cache.as_ref().filter(|_| slot != THUMB_SLOT)?;
                         DISPLAY_TIERS
                             .into_iter()
@@ -576,8 +528,6 @@ fn worker<F>(
             if let Some(cached) = cached {
                 Ok(Some(cached))
             } else {
-                // A stable-key miss still materializes through the guarded
-                // loader before the decoder touches a private placeholder.
                 let result = (|| {
                     #[cfg(any(target_os = "ios", target_os = "android", test))]
                     {
@@ -598,14 +548,11 @@ fn worker<F>(
                     }
                     decode_frame(&job.path, side, &active)
                 })();
-                // A finished decode is stored even when it was preempted or
-                // superseded meanwhile: the work is already paid for.
                 if cache_current()
                     && let Ok(frame) = &result
                     && let Some(((_, key, generation), cache)) =
                         thumbnail.as_ref().zip(cache.as_ref())
                 {
-                    // Like the library list: the first (SDR) frame is the thumbnail.
                     let _ = crate::core::library::store_thumbnail_image(
                         cache,
                         *generation,
@@ -632,7 +579,6 @@ fn worker<F>(
                 result.map(|frame| (!job.disk_only).then_some(frame))
             }
         })();
-        // Only an interrupted decode starts over; a finished one is published.
         if slot >= THUMB_SLOT && result.is_err() {
             let mut q = shared.queues.lock().unwrap();
             if live() && preempted() && !q.closed {
@@ -669,16 +615,11 @@ fn worker<F>(
     }
 }
 
-/// Upper bound for retained RGBA output, excluding decoder scratch/input memory.
-/// Prefetch retains only the first frame; playback starts when visible.
 pub fn prefetch_output_budget(max_side: u32) -> usize {
     let pixels = (u64::from(max_side) * u64::from(max_side)).min(MAX_OUTPUT_PIXELS);
-    // SDR texture plus retained float HDR source and FP16 texture (worst case).
     (pixels * 28) as usize
 }
 
-/// Ordering keys only: archive timestamps may have no timezone, so callers must
-/// not display `modified` as an epoch timestamp or compare different sources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FileSortMetadata {
     pub bytes: u64,
@@ -707,7 +648,6 @@ fn scan_snapshot(dir: &Path, live: &dyn Fn() -> bool) -> Result<FolderSnapshot, 
     let mut stamps = HashMap::new();
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        // Keep watching the path so recreation can recover without reopening.
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(FolderSnapshot::default()),
         Err(e) => return Err(format!("Could not open the folder. {e}")),
     };
@@ -722,14 +662,11 @@ fn scan_snapshot(dir: &Path, live: &dyn Fn() -> bool) -> Result<FolderSnapshot, 
         }
         let metadata = match fs::metadata(&path) {
             Ok(metadata) => metadata,
-            // Like the folder listing, leave out a file that cannot be read.
             Err(_) => continue,
         };
         if metadata.is_file() {
             #[cfg(any(target_os = "ios", target_os = "android", test))]
             if let Some((bytes, modified)) = crate::core::documents::deferred_stamp(&path) {
-                // Filling an app-owned placeholder is not a source edit. Keep
-                // its listing identity stable while workers fetch its pixels.
                 stamps.insert(
                     path.clone(),
                     FileStamp {
@@ -756,7 +693,6 @@ fn scan_snapshot(dir: &Path, live: &dyn Fn() -> bool) -> Result<FolderSnapshot, 
     Ok(FolderSnapshot { files, stamps })
 }
 
-/// Natural filename order, with the original name breaking case/numeric ties.
 pub fn compare_file_names(a: &Path, b: &Path) -> Ordering {
     let (a, b) = (
         a.file_name().unwrap_or(a.as_os_str()),
@@ -769,8 +705,6 @@ pub fn compare_file_names(a: &Path, b: &Path) -> Ordering {
     .then_with(|| a.cmp(b))
 }
 
-/// Natural order of relative paths, one component at a time, so the pages of
-/// a folder inside an archive stay together.
 pub(crate) fn compare_paths(a: &Path, b: &Path) -> Ordering {
     let mut a_parts = a.components();
     let mut b_parts = b.components();
@@ -816,7 +750,6 @@ fn folder_worker(shared: Arc<Shared>, ctx: egui::Context) {
                     .as_ref()
                     .is_some_and(|job| shared.unwatched.load(AtomicOrdering::Relaxed) == job.id)
                 {
-                    // The listing was published; this folder is not watched.
                     active = None;
                     continue;
                 }
@@ -834,7 +767,6 @@ fn folder_worker(shared: Arc<Shared>, ctx: egui::Context) {
         let job = active.as_ref().unwrap();
         let live = || shared.current[FOLDER_SLOT].load(AtomicOrdering::Relaxed) == job.id;
         let result = scan_snapshot(&job.path, &live);
-        // Scan time is added to the interval; there can only be one scan in flight.
         deadline = Instant::now() + FOLDER_POLL_INTERVAL;
         let mut q = shared.queues.lock().unwrap();
         if !live() || q.closed {
@@ -923,8 +855,6 @@ fn folder_worker(shared: Arc<Shared>, ctx: egui::Context) {
 }
 
 fn publish_folder_update(q: &mut Queues, job: &Job, mut update: FolderUpdate) {
-    // Preserve invalidations when multiple changes arrive before the UI reads.
-    // Removed paths need no invalidation: the receiver prunes by the full list.
     if let Some(MediaEvent::FolderChanged {
         id,
         result: Ok(pending),
@@ -1014,10 +944,6 @@ fn output_size(w: u32, h: u32, max_side: u32) -> [u32; 2] {
     ]
 }
 
-/// Android's ImageDecoder scales while decoding (and reads HEIC/HEIF, which
-/// the Rust decoders cannot here). Display keeps the Rust path for formats
-/// with animation, alpha regions or HDR; thumbnails take only the first frame.
-/// None falls back to the Rust decoders.
 #[cfg(target_os = "android")]
 fn android_decode(
     path: &Path,
@@ -1053,8 +979,6 @@ fn android_decode(
     }))
 }
 
-/// The OS decoder applies EXIF orientation to its output; report the original
-/// size in the same orientation even if the header size was pre-rotation.
 #[cfg(any(target_os = "android", test))]
 fn upright_original(original: [u32; 2], output: [usize; 2]) -> [u32; 2] {
     let landscape = |w: u64, h: u64| w > h;
@@ -1067,7 +991,6 @@ fn upright_original(original: [u32; 2], output: [usize; 2]) -> [u32; 2] {
     }
 }
 
-/// OS-decoded pixels through the same color management as the Rust path.
 fn scaled_frame(scaled: crate::platform::platform_image::Scaled) -> Result<Frame, String> {
     let image = color::to_srgb(
         DynamicImage::ImageRgba8(scaled.image),
@@ -1082,7 +1005,6 @@ fn scaled_frame(scaled: crate::platform::platform_image::Scaled) -> Result<Frame
     })
 }
 
-/// Decodes the first frame outside the viewer's queues, for cached thumbnails.
 pub(crate) fn decode_still(path: &Path, max_side: u32) -> Result<Frame, String> {
     decode(path, max_side, &|| true)
 }
@@ -1119,7 +1041,6 @@ fn decode(path: &Path, max_side: u32, live: &dyn Fn() -> bool) -> Result<Frame, 
         extension.as_str(),
         "heic" | "heif" | "dng" | "cr2" | "cr3" | "nef" | "arw" | "raf"
     ) {
-        // The OS codec scales while decoding and applies EXIF orientation.
         if let Some(scaled) =
             crate::platform::platform_image::decode_scaled(path, max_side, MAX_OUTPUT_PIXELS)?
         {
@@ -1178,9 +1099,6 @@ fn decode(path: &Path, max_side: u32, live: &dyn Fn() -> bool) -> Result<Frame, 
             original_size: [size.width(), size.height()],
         });
     }
-    // OS codecs scale in the decoder. WIC decodes JPEG about twice as fast as
-    // the Rust paths (O5 A/B, Windows); ImageIO is assumed similar (unmeasured).
-    // Embedded profiles go through the same color management.
     #[cfg(any(windows, target_os = "macos", target_os = "ios"))]
     if matches!(extension.as_str(), "jpg" | "jpeg" | "jfif")
         && let Some(scaled) =
@@ -1271,8 +1189,6 @@ fn read_original<'a>(
     Ok((image, [w, h], icc, orientation))
 }
 
-/// Shared tail of still decoders: `image` may already be reduced (for example
-/// by DCT scaling) but `original` is the stored, pre-orientation source size.
 fn finish_still(
     image: DynamicImage,
     original: [u32; 2],

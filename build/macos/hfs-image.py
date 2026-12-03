@@ -258,7 +258,6 @@ def normalize_and_extract(image_path, source, output):
                                 "Image/source file contents differ: " + key)
             if key in bundle and not stat.S_ISLNK(mode) and any(record[48:80]):
                 changes.extend(image.fork_parts(image.catalog, entry["offset"] + 48, 32))
-        # Only the temporary image is modified, after every source comparison passed.
         for position, length in changes:
             handle.seek(position)
             handle.write(bytes(length))
@@ -273,7 +272,6 @@ def normalize_and_extract(image_path, source, output):
             elif stat.S_ISLNK(mode):
                 target = image.fork_read(entry["fork"], 0, entry["fork"][0]).decode("utf-8")
                 destination.symlink_to(target)
-                # Preserve symlink FinderInfo: its type/creator are HFS link metadata.
                 os.chmod(destination, stat.S_IMODE(mode), follow_symlinks=False)
                 subprocess.run(["xattr", "-wsx", "com.apple.FinderInfo",
                                 entry["record"][48:80].hex(), str(destination)], check=True)

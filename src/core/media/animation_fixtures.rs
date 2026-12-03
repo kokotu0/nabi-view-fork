@@ -1,4 +1,3 @@
-//! Deterministic test inputs, without requiring personal sample files.
 use libavif_sys as ffi;
 use std::{io::Write, path::Path, sync::OnceLock};
 

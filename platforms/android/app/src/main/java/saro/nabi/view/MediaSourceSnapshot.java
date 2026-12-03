@@ -5,7 +5,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
-/** An in-memory token for one imported MediaStore source, never an access grant. */
 final class MediaSourceSnapshot {
     static final class Volume {
         final String version;
@@ -24,7 +23,6 @@ final class MediaSourceSnapshot {
     }
 
     final String source;
-    // null means all currently mounted external volumes, not a synthetic generation.
     final String volume;
     final long token, epoch;
     private final Map<String, Volume> volumes;

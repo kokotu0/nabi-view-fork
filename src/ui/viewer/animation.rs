@@ -19,8 +19,6 @@ impl Viewer {
             .slide_deadline
             .get_or_insert(now + self.settings.slide_ms as f64 / 1000.);
         if now >= deadline {
-            // Let the user read a setting change even when slides advance faster
-            // than the toast duration. Keep its original expiry, not a new timer.
             let notice = self.toast.take_if(|toast| {
                 toast.keep_on_slideshow && std::time::Instant::now() < toast.deadline
             });
@@ -62,8 +60,6 @@ impl Viewer {
                         })
                         .map(std::sync::Arc::new);
                     if picture.handle.size() == frame.image.size {
-                        // A full delta reallocates the GPU texture and bind group.
-                        // Animation frames normally share one composited canvas.
                         picture.handle.set_partial(
                             [0, 0],
                             frame.image,
@@ -77,8 +73,6 @@ impl Viewer {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    // Keep the last good texture, but release a failed worker
-                    // and avoid retrying the same corrupt frame on every paint.
                     picture.animation = None;
                     self.last_error = format!("{}: {error}", path.display());
                 }

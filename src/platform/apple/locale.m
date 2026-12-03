@@ -1,4 +1,3 @@
-// API review: https://developer.apple.com/documentation/foundation/locale/preferredlanguages
 #import <Foundation/Foundation.h>
 #include <string.h>
 

@@ -1,11 +1,3 @@
-//! Recent folders and bookmarks: one history model and one thumbnail cache.
-//!
-//! Thumbnails are small RGBA PNG copies kept in the OS application cache. A file
-//! is named after the image path, size and modification time, so an edited
-//! image gets a new thumbnail. Files that no entry references are pruned.
-//!
-//! A zip or 7z archive is listed like a folder. Its pages are named by their
-//! path inside it (`book.zip/ch1/001.jpg`).
 use crate::core::archive;
 use eframe::egui;
 use image::{ImageEncoder, ImageReader, Limits};
@@ -15,7 +7,6 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-/// Longest edge of a cached thumbnail.
 pub(crate) const THUMBNAIL_EDGE: u32 = 256;
 const THUMBNAIL_EXTENSION: &str = "png";
 const LEGACY_THUMBNAIL_EXTENSION: &str = "jpg";
@@ -32,7 +23,6 @@ pub enum Kind {
 impl Kind {
     pub(crate) const ALL: [Self; 2] = [Self::Recent, Self::Bookmark];
 
-    /// Stored in the state database; never renumber.
     pub(crate) fn code(self) -> i64 {
         match self {
             Self::Recent => 0,
@@ -49,14 +39,9 @@ impl Kind {
 pub struct Entry {
     pub kind: Kind,
     pub folder: PathBuf,
-    /// The saved page while it exists, otherwise the folder's first image.
-    /// Opening the entry starts here. Mobile folder covers are independent.
     pub image: Option<PathBuf>,
-    /// Bookmark title; the folder name is shown without one.
     pub name: Option<String>,
-    /// Cache key of the thumbnail last written for this entry.
     pub thumbnail: Option<String>,
-    /// An existing folder can be unavailable, for example when access is denied.
     pub available: bool,
 }
 
@@ -79,7 +64,6 @@ pub(crate) fn folder_name(folder: &Path) -> String {
         .unwrap_or_else(|| folder.display().to_string())
 }
 
-/// The folder's first image in natural order, if it can be read and has one.
 pub(crate) fn first_image(folder: &Path) -> Option<PathBuf> {
     #[cfg(all(target_os = "macos", not(test)))]
     let access = crate::platform::mac_access::resolve(folder).ok()?;
@@ -97,12 +81,10 @@ pub(crate) fn first_image(folder: &Path) -> Option<PathBuf> {
         .min_by(|a, b| crate::core::media::compare_file_names(a, b))
 }
 
-/// An archive that the library lists like a folder.
 pub(crate) fn is_archive_file(path: &Path) -> bool {
     archive::is_archive(path) && path.is_file()
 }
 
-/// The folder or archive holding `image`, and the image's path within it.
 pub(crate) fn container(image: &Path) -> Option<(PathBuf, PathBuf)> {
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     if let Some(source) = crate::core::documents::source_record(image) {
@@ -117,8 +99,6 @@ pub(crate) fn container(image: &Path) -> Option<(PathBuf, PathBuf)> {
     })
 }
 
-/// True while `image` can be opened: a file, or a page of an existing archive.
-/// Pages are not looked up inside the archive, so lists never read archives.
 pub(crate) fn page_exists(image: &Path) -> bool {
     #[cfg(all(target_os = "macos", not(test)))]
     let access = match crate::platform::mac_access::resolve(image) {
@@ -134,7 +114,6 @@ pub(crate) fn page_exists(image: &Path) -> bool {
     image.is_file() || archive::split(image).is_some()
 }
 
-/// A single-line title, or None to fall back to the folder name.
 pub(crate) fn clean_name(name: &str) -> Option<String> {
     let name: String = name
         .trim()
@@ -146,8 +125,6 @@ pub(crate) fn clean_name(name: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// Cache key for the current contents of `image`, or None when it is not a file.
-/// A page inside an archive follows the archive file.
 pub(crate) fn thumbnail_key(image: &Path) -> Option<String> {
     #[cfg(all(target_os = "macos", not(test)))]
     let access = crate::platform::mac_access::resolve(image).ok()?;
@@ -161,8 +138,6 @@ pub(crate) fn thumbnail_key(image: &Path) -> Option<String> {
     let file = archive::split(&local).map_or(local, |(archive, _)| archive);
     let metadata = fs::metadata(&file).ok().filter(|m| m.is_file())?;
     let stamp = (metadata.len(), metadata.modified().ok());
-    // This key is also requested by the UI: use listing metadata without
-    // triggering an original download or changing the key after materialization.
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     let stamp = crate::core::documents::deferred_stamp(&file).unwrap_or(stamp);
     let modified = stamp
@@ -172,10 +147,8 @@ pub(crate) fn thumbnail_key(image: &Path) -> Option<String> {
     let mut bytes = image.as_os_str().as_encoded_bytes().to_vec();
     bytes.extend(stamp.0.to_le_bytes());
     bytes.extend(modified.to_le_bytes());
-    // Never reuse the old JPEGs that flattened transparency over a dark matte.
     bytes.extend(THUMBNAIL_VERSION);
     bytes.extend(THUMBNAIL_EDGE.to_le_bytes());
-    // A fixed hash keeps names stable across releases and toolchains.
     let fnv = |basis: u64| {
         bytes.iter().fold(basis, |hash, &byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
@@ -192,7 +165,6 @@ pub(crate) fn is_thumbnail_key(key: &str) -> bool {
     key.len() == 32 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The cache file name for `key`, if `name` is one.
 pub(crate) fn thumbnail_key_of_file(name: &str) -> Option<&str> {
     name.strip_suffix(THUMBNAIL_EXTENSION)
         .or_else(|| name.strip_suffix(LEGACY_THUMBNAIL_EXTENSION))
@@ -204,9 +176,6 @@ pub(crate) fn thumbnail_file(dir: &Path, key: &str) -> PathBuf {
     dir.join(format!("{key}.{THUMBNAIL_EXTENSION}"))
 }
 
-/// Reads one thumbnail without writing a cache file. Logical mobile sources
-/// and archive pages use the same bounded decoder whether disk caching is on
-/// or off.
 pub(crate) fn decode_thumbnail(image: &Path) -> Result<egui::ColorImage, String> {
     #[cfg(all(target_os = "macos", not(test)))]
     let access = crate::platform::mac_access::resolve(image)?;
@@ -223,7 +192,6 @@ pub(crate) fn decode_thumbnail(image: &Path) -> Result<egui::ColorImage, String>
         return crate::core::documents::provider_thumbnail(image, THUMBNAIL_EDGE, &|| true);
     }
     let frame = match archive::split(image) {
-        // Only this page is extracted, and only while it is decoded.
         Some((file, inner)) => {
             let page = archive::extract_page(&file, &inner).map_err(|e| e.to_string())?;
             crate::core::media::decode_still(&page.pages[0].file, THUMBNAIL_EDGE)?
@@ -233,8 +201,6 @@ pub(crate) fn decode_thumbnail(image: &Path) -> Result<egui::ColorImage, String>
     Ok(frame.image)
 }
 
-/// Decodes `image` and returns pixels plus whether a thumbnail was stored.
-/// A clear-all or disabled cache during decoding must not discard the pixels.
 pub(crate) fn create_thumbnail(
     image: &Path,
     dir: &Path,
@@ -273,8 +239,6 @@ fn create_thumbnail_with_decoder(
     Ok((image, stored))
 }
 
-/// Encodes `image` and publishes it under `key` if `generation` is still
-/// current. Shared by the library list and the viewer's thumbnail strip.
 pub(crate) fn store_thumbnail_image(
     cache: &crate::core::disk_cache::Cache,
     generation: u64,
@@ -285,7 +249,6 @@ pub(crate) fn store_thumbnail_image(
     let [width, height] = image.size;
     let mut rgba = Vec::with_capacity(width * height * 4);
     for pixel in &image.pixels {
-        // PNG stores straight alpha; Color32 stores premultiplied colors.
         rgba.extend_from_slice(&pixel.to_srgba_unmultiplied());
     }
     let mut png = Vec::new();
@@ -302,7 +265,6 @@ pub(crate) fn store_thumbnail_image(
         .map_err(|e| e.to_string())
 }
 
-/// Reads a cached thumbnail written by `create_thumbnail`.
 pub(crate) fn load_thumbnail(dir: &Path, key: &str) -> Result<egui::ColorImage, String> {
     if !is_thumbnail_key(key) {
         return Err("Invalid thumbnail name.".into());
@@ -311,7 +273,6 @@ pub(crate) fn load_thumbnail(dir: &Path, key: &str) -> Result<egui::ColorImage, 
     let (mut reader, format, used_path) = match ImageReader::open(&png_path) {
         Ok(reader) => (reader, image::ImageFormat::Png, png_path),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // Keep offline bookmarks useful until their source can be read again.
             let legacy = dir.join(format!("{key}.{LEGACY_THUMBNAIL_EXTENSION}"));
             let reader = ImageReader::open(&legacy).map_err(|e| e.to_string())?;
             (reader, image::ImageFormat::Jpeg, legacy)
@@ -319,7 +280,6 @@ pub(crate) fn load_thumbnail(dir: &Path, key: &str) -> Result<egui::ColorImage, 
         Err(error) => return Err(error.to_string()),
     };
     reader.set_format(format);
-    // The cache is ours, but it is still a file on disk: bound what it can cost.
     let mut limits = Limits::default();
     limits.max_image_width = Some(4 * THUMBNAIL_EDGE);
     limits.max_image_height = Some(4 * THUMBNAIL_EDGE);
@@ -428,16 +388,13 @@ mod tests {
         assert_eq!(loaded.size, [256, 128]);
         let pixel = loaded.pixels[128 * 64 + 128];
         assert!(pixel.r() > 180 && pixel.g() < 70, "{pixel:?}");
-        // Only the finished file remains.
         assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
 
-        // A changed image gets a different cache file.
         image::RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 0]))
             .save(&image)
             .unwrap();
         let changed = thumbnail_key(&image).unwrap();
         assert_ne!(changed, key);
-        // Fully transparent pixels stay transparent after reopening the cache.
         let transparent = create_thumbnail(&image, &cache, &changed).unwrap();
         assert_eq!(transparent.size, [10, 10]);
         let pixel = load_thumbnail(&cache, &changed).unwrap().pixels[0];
@@ -476,7 +433,6 @@ mod tests {
                 );
             }
         }
-        // The PNG stores straight-alpha color, not the darker premultiplied bytes.
         let png = image::open(thumbnail_file(&cache, &key))
             .unwrap()
             .into_rgba8();
@@ -508,7 +464,6 @@ mod tests {
             .save(&source)
             .unwrap();
         create_thumbnail(&source, &cache, &key).unwrap();
-        // Prefer RGBA PNG even if a legacy file with this key is also present.
         assert_eq!(load_thumbnail(&cache, &key).unwrap().pixels[0].a(), 128);
         assert!(legacy.is_file());
     }

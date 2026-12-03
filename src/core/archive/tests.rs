@@ -95,7 +95,6 @@ fn recognises_archives_and_splits_page_paths() {
         split(&archive.join("chapter 2").join("9.png")),
         Some((archive.clone(), Path::new("chapter 2").join("9.png")))
     );
-    // A folder that is only named like an archive is a folder.
     let folder = root.path().join("folder.zip");
     fs::create_dir(&folder).unwrap();
     assert_eq!(split(&folder.join("a.png")), None);
@@ -123,7 +122,6 @@ fn zip_images_are_extracted_in_natural_order_and_removed_on_drop() {
         assert_eq!(page.file.file_name(), page.inner.file_name());
     }
     assert_eq!(fs::read(&extracted.pages[3].file).unwrap(), png(1));
-    // Pages of different folders with the same name stay apart.
     assert_ne!(
         extracted.pages[0].file.parent(),
         extracted.pages[2].file.parent()
@@ -176,7 +174,6 @@ fn entry_names_cannot_leave_the_extraction_folder() {
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn encrypted_zips_ask_for_a_password_and_reject_wrong_ones() {
     let root = tempfile::tempdir().unwrap();
-    // The writer only makes AES zips; legacy ZipCrypto takes the same path when read.
     for (name, key) in [("aes.zip", ZipKey::Aes("secret"))] {
         let archive = root.path().join(name);
         write_zip(&archive, &book(), key);
@@ -354,7 +351,6 @@ fn reextracted_page_keeps_its_display_cache_key() {
     let first = extract(&path, None, &|| true).unwrap();
     let second = extract(&path, None, &|| true).unwrap();
     assert_ne!(first.pages[0].file, second.pages[0].file);
-    // Each open extracts to a new folder, yet a page keeps its cache entry.
     assert_eq!(key(&first, 0), key(&second, 0));
     assert_ne!(key(&first, 0), key(&first, 1));
     let single = extract_page(&path, Path::new("ch1/001.png")).unwrap();
@@ -370,7 +366,6 @@ fn reextracted_page_keeps_its_display_cache_key() {
     let file = crate::core::paths::canonicalize(&first.pages[0].file).unwrap();
     drop(first);
     assert_eq!(page_origin(&file), None, "closing forgets the extraction");
-    // Editing the archive is a different entry.
     let before = key(&second, 0);
     write_zip(
         &path,

@@ -11,7 +11,6 @@ fn trash_default_upgrade_preserves_custom_deleted_and_previously_migrated_bindin
             .iter()
             .any(|row| row.action == "trash" && row.key == "Primary+S")
     );
-    // Releases with Primary+S for trash predate the settings Ctrl+S default.
     let mut old: Vec<_> = defaults
         .iter()
         .filter(|row| !(row.action == "settings" && row.key == "Ctrl+S"))
@@ -503,7 +502,6 @@ fn transform_upgrade_replaces_conflicts_once_and_keeps_unrelated_custom_bindings
         ]);
         assert_eq!(settings.keyboard_shortcuts, Some(expected));
 
-        // Removing or repurposing these keys after upgrading is a user choice.
         settings.keyboard_shortcuts = Some(vec![row("next", "T"), row("metadata", "Y")]);
         let mut reloaded: Settings =
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
@@ -611,13 +609,11 @@ fn transform_upgrade_waits_for_room_instead_of_saving_only_some_new_bindings() {
                 first_rotation_installed
             );
             assert!(!settings.transform_rty_shortcuts_migrated);
-            // A restart must preserve both the pending upgrade and the old key.
             settings = serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
             rows.remove(0);
             settings.keyboard_shortcuts = Some(rows.clone());
         }
 
-        // With two free slots, replacing the old key with all three new keys fits exactly.
         settings.normalize();
         settings.validate().unwrap();
         crate::core::commands::validate_keys(&settings).unwrap();
@@ -783,7 +779,6 @@ fn mobile_source_migration_survives_container_moves_without_restoring_deleted_bo
     fs::create_dir_all(&old).unwrap();
     let store = Store::in_directories(old.join("config"), old.join("state"));
     let sources = old.join("document-sources");
-    // Reproduce the earlier three-default installation, including Favorites.
     store
         .initialize_photo_bookmarks(&sources, photo_library::IOS)
         .unwrap();
@@ -793,7 +788,6 @@ fn mobile_source_migration_survives_container_moves_without_restoring_deleted_bo
         .unwrap();
     let document = documents::create_empty_source(&sources, "12345678-picked", "Travel").unwrap();
     let conn = store.connection().unwrap();
-    // Reproduce an older app's absolute paths in an otherwise intact container.
     for entry in entries
         .iter()
         .filter(|entry| entry.folder != sources.join("nabi-ios-screenshots"))
@@ -901,7 +895,6 @@ fn mobile_source_migration_survives_container_moves_without_restoring_deleted_bo
     assert_eq!(store.library().unwrap(), entries);
     drop(conn);
     drop(store);
-    // Once migrated, another container move requires no further path rewrite.
     let moved = base.join("third-container");
     fs::rename(&current, &moved).unwrap();
     let store = Store::in_directories(moved.join("config"), moved.join("state"));
@@ -1048,13 +1041,10 @@ fn legacy_shortcuts_migrate_only_registered_keys_without_filling_defaults() {
     store.export(&exported, &migrated).unwrap();
     assert_eq!(store.import(&exported).unwrap(), migrated);
 
-    // Existing empty configuration is not a fresh installation: no keys
-    // should appear merely because the current app has default assignments.
     legacy["shortcuts"] = serde_json::json!({});
     fs::write(&store.settings, serde_json::to_vec(&legacy).unwrap()).unwrap();
     assert_eq!(store.load().unwrap().keyboard_shortcuts, Some(Vec::new()));
 
-    // An explicit list, including an empty list, overrides all legacy values.
     legacy["keyboard_shortcuts"] = serde_json::json!([]);
     legacy["shortcuts"] = serde_json::json!({ "new-window": "D" });
     fs::write(&store.settings, serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -1146,7 +1136,6 @@ fn two_editors_keep_independent_preferences_and_shortcut_rows() {
     assert!(merged.flip_horizontal && merged.flip_vertical);
     assert_eq!(merged.keyboard_shortcuts, left.keyboard_shortcuts);
     assert!(merged.shortcuts.is_empty());
-    // Unrelated preferences from another process must survive later edits.
     left.flip_horizontal = false;
     a.save(&left).unwrap();
     let merged = read_back();
@@ -1290,8 +1279,6 @@ fn keyboard_rows_round_trip_and_survive_unrelated_editor_saves() {
         .unwrap();
     assert_eq!(destination.load().unwrap(), saved);
 
-    // An explicitly empty row list disables every shortcut. A stale editor
-    // changing an unrelated setting must not restore its earlier bindings.
     left.keyboard_shortcuts = Some(Vec::new());
     a.save(&left).unwrap();
     right.flip_horizontal = true;
@@ -1348,8 +1335,6 @@ fn explicit_shortcut_saves_replace_stale_lists_without_reverting_other_settings(
     right.view_mode = "fill".into();
     b.save(&right).unwrap();
 
-    // A still sees the registered default list. Reset must explicitly replace
-    // the newer list on disk despite matching A's unchanged baseline.
     a.save_shortcuts(&left).unwrap();
     let reset = isolated(dir.path()).load().unwrap();
     assert_eq!(
@@ -1366,8 +1351,6 @@ fn explicit_shortcut_saves_replace_stale_lists_without_reverting_other_settings(
     right.flip_vertical = true;
     b.save_shortcuts(&right).unwrap();
 
-    // Saving A's existing list is explicit too; it must replace B's later
-    // list while preserving B's independently changed viewing preference.
     a.save_shortcuts(&left).unwrap();
     let saved = isolated(dir.path()).load().unwrap();
     assert_eq!(saved.keyboard_shortcuts, left.keyboard_shortcuts);
@@ -1465,7 +1448,6 @@ fn missing_containers_are_removed_from_both_lists_and_stay_removed_after_restart
     );
     assert_eq!(fs::read(&folders[2]).unwrap(), b"not a folder");
 
-    // Recreating the originals cannot resurrect a removed record.
     fs::write(&archive, zip).unwrap();
     fs::create_dir(&folders[1]).unwrap();
     fs::remove_file(&folders[2]).unwrap();
@@ -1675,7 +1657,6 @@ fn settings_ctrl_s_upgrade_keeps_primary_comma_and_respects_taken_chords() {
         ["Primary+Comma", "Ctrl+S"]
     );
     upgraded.validate().unwrap();
-    // A chord the user already gave to another command stays theirs.
     let taken = crate::core::commands::canonical_chord("Ctrl+S");
     let mut conflict = old.clone();
     conflict.push(KeyboardShortcut {
@@ -1692,7 +1673,6 @@ fn settings_ctrl_s_upgrade_keeps_primary_comma_and_respects_taken_chords() {
         assert_eq!(settings.keyboard_shortcuts.as_ref(), Some(&rows));
         settings.validate().unwrap();
     }
-    // Removing it later is not undone.
     upgraded.keyboard_shortcuts = Some(old.clone());
     upgraded.normalize();
     assert_eq!(upgraded.keyboard_shortcuts, Some(old));
@@ -1710,7 +1690,6 @@ fn verbatim_history_from_older_versions_is_shown_as_plain_paths() {
         crate::core::paths::canonicalize(&path).unwrap()
     });
     let verbatim = |path: &Path| PathBuf::from(format!(r"\\?\{}", path.display()));
-    // Older versions stored fs::canonicalize output directly.
     let conn = store.connection().unwrap();
     for (table, path) in [
         ("library", verbatim(&folders[0])),
@@ -1766,7 +1745,6 @@ fn legacy_recent_folders_migrate_in_order_once() {
             id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, opened_at INTEGER NOT NULL);",
     )
     .unwrap();
-    // Older versions listed the highest id first.
     for folder in [&folders[1], &folders[0], &folders[2]] {
         conn.execute(
             "INSERT INTO recent_folders (path, opened_at) VALUES (?1, 0)",
@@ -1789,7 +1767,6 @@ fn legacy_recent_folders_migrate_in_order_once() {
         )
         .unwrap();
     assert!(!legacy);
-    // Migrated entries start at their folder's first image.
     let entry = &store.library().unwrap()[0];
     assert_eq!(
         entry.image.as_deref(),
@@ -1807,7 +1784,6 @@ fn recent_folders_reopen_at_the_page_last_shown() {
     let store = isolated(root.path());
     let folder = image_folder(root.path(), "album", &["1.png", "2.png", "10.png"]);
     let other = image_folder(root.path(), "other", &["1.png"]);
-    // Nothing is created for a folder that is not in the list.
     store.remember_page(&folder.join("2.png")).unwrap();
     assert!(!store.database.exists());
 
@@ -1820,7 +1796,6 @@ fn recent_folders_reopen_at_the_page_last_shown() {
     store
         .set_thumbnail(Kind::Recent, &folder, &"a".repeat(32))
         .unwrap();
-    // Reopening moves the folder up and keeps its page and thumbnail.
     store.record_folder(&other, 10).unwrap();
     store.record_folder(&folder, 10).unwrap();
     let entries = store.library().unwrap();
@@ -1830,13 +1805,11 @@ fn recent_folders_reopen_at_the_page_last_shown() {
     assert_eq!(entries[0].thumbnail, Some("a".repeat(32)));
     assert!(store.set_thumbnail(Kind::Recent, &folder, "../x").is_err());
 
-    // A deleted page falls back to the first image.
     fs::remove_file(folder.join("10.png")).unwrap();
     assert_eq!(
         store.library().unwrap()[0].image,
         Some(folder.join("1.png"))
     );
-    // Remembering a page never adds a bookmark or another folder.
     store.remember_page(&other.join("1.png")).unwrap();
     assert_eq!(store.recent().unwrap(), [folder.clone(), other.clone()]);
     assert!(
@@ -1896,7 +1869,6 @@ fn bookmarks_are_folders_with_an_image_title_and_stay_when_unavailable() {
     );
     assert_eq!(entries[2].image, Some(comics.join("2.png")));
 
-    // Adding again updates the bookmark in place, without moving it.
     store
         .add_bookmark(&comics.join("1.png"), "Renamed")
         .unwrap();
@@ -1916,7 +1888,6 @@ fn bookmarks_are_folders_with_an_image_title_and_stay_when_unavailable() {
         ]
     );
 
-    // An emptied folder stays in both lists; a missing folder leaves both.
     for image in ["1.png", "2.png"] {
         fs::remove_file(comics.join(image)).unwrap();
     }
@@ -1941,7 +1912,6 @@ fn bookmarks_are_folders_with_an_image_title_and_stay_when_unavailable() {
     assert!(comics_entry.available);
     assert_eq!(comics_entry.image, Some(comics.join("3.png")));
 
-    // Clearing recent items or device data keeps existing bookmarks.
     store.clear_recent().unwrap();
     store.clear_data().unwrap();
     assert_eq!(store.library().unwrap().len(), 1);
@@ -1975,7 +1945,6 @@ fn thumbnails_are_pruned_once_no_entry_uses_them() {
         .set_thumbnail(Kind::Bookmark, &marked, &keys[1])
         .unwrap();
 
-    // Young files may belong to another window that has not recorded them yet.
     store.prune_thumbnails(Duration::from_secs(600)).unwrap();
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 10);
     store.prune_thumbnails(Duration::ZERO).unwrap();
@@ -1995,7 +1964,6 @@ fn thumbnails_are_pruned_once_no_entry_uses_them() {
         ]
     );
 
-    // Clearing recent items deletes their thumbnails but not the bookmark's.
     store.clear_recent().unwrap();
     assert!(!library::thumbnail_file(&dir, &keys[0]).exists());
     assert!(!dir.join(format!("{}.jpg", keys[0])).exists());
@@ -2025,9 +1993,7 @@ fn bookmark_key_is_added_once_to_saved_lists_where_it_is_free() {
         assert!(settings.bookmark_shortcut_migrated);
         settings.keyboard_shortcuts.unwrap()
     };
-    // An untouched older list gains B right after the recent-folders key.
     assert_eq!(upgrade(without.clone()), defaults);
-    // B already used for something else, or a deliberately empty list, stays.
     let mut taken = without.clone();
     taken.push(KeyboardShortcut {
         action: "next".into(),
@@ -2035,7 +2001,6 @@ fn bookmark_key_is_added_once_to_saved_lists_where_it_is_free() {
     });
     assert_eq!(upgrade(taken.clone()), taken);
     assert_eq!(upgrade(Vec::new()), Vec::new());
-    // Settings saved by this version never get the key back after removal.
     let mut settings = Settings {
         keyboard_shortcuts: Some(without.clone()),
         ..Default::default()
@@ -2056,7 +2021,7 @@ fn previous_library_bindings_reopen_the_unified_open_screen() {
         .position(|row| row.key == "Primary+Alt+Shift+O")
         .unwrap();
     rows[former].action = "recent".into();
-    rows.swap(former, former + 1); // Former default order was image, folder, recent.
+    rows.swap(former, former + 1);
     previous.mouse.back_button = "recent".into();
     previous.touch.long_press = "recent".into();
     std::fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
@@ -2092,6 +2057,7 @@ fn mouse_gestures_default_for_old_files_and_repair_unknown_values_per_gesture() 
         (
             defaults.wheel.as_str(),
             defaults.primary_wheel.as_str(),
+            defaults.shift_wheel.as_str(),
             defaults.right_click.as_str(),
             defaults.middle_click.as_str(),
             defaults.double_click.as_str(),
@@ -2102,7 +2068,8 @@ fn mouse_gestures_default_for_old_files_and_repair_unknown_values_per_gesture() 
         ),
         (
             "zoom",
-            "none",
+            "page",
+            "select-page",
             "open",
             "menu",
             "fullscreen",
@@ -2123,7 +2090,6 @@ fn mouse_gestures_default_for_old_files_and_repair_unknown_values_per_gesture() 
     std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(store.load().unwrap().mouse, defaults);
 
-    // A partial object keeps its valid choices; unknown ones fall back alone.
     old["mouse"] = serde_json::json!({
         "wheel": "page",
         "primary_wheel": "spin",
@@ -2145,6 +2111,18 @@ fn mouse_gestures_default_for_old_files_and_repair_unknown_values_per_gesture() 
             ..defaults.clone()
         }
     );
+
+    for (legacy, expected) in [("none", "page"), ("zoom", "zoom")] {
+        old["mouse"]["primary_wheel"] = legacy.into();
+        std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+        let loaded = store.load().unwrap().mouse;
+        assert_eq!(loaded.primary_wheel, expected);
+        assert_eq!(loaded.shift_wheel, "select-page");
+    }
+    old["mouse"]["shift_wheel"] = "select-page".into();
+    old["mouse"]["primary_wheel"] = "none".into();
+    std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(store.load().unwrap().mouse.primary_wheel, "none");
 
     let mut invalid = Settings::default();
     invalid.mouse.double_click = "bogus".into();
@@ -2189,7 +2167,6 @@ fn touch_gestures_default_for_old_files_and_repair_only_invalid_actions() {
     assert_eq!(imported.touch, defaults);
     assert_eq!(imported.mouse.double_click, "open");
 
-    // Partial files retain disabled gestures and the other valid action.
     old["touch"] = serde_json::json!({
         "swipe_navigation": false,
         "one_finger_pan": false,
@@ -2258,7 +2235,6 @@ fn touch_and_mouse_gestures_save_merge_export_and_reset_independently() {
     assert_eq!(mobile.load().unwrap().touch, TouchSettings::default());
     assert_eq!(mobile.load().unwrap().mouse, mouse_edit.mouse);
 
-    // Editing the touch group after a concurrent mouse reset keeps both changes.
     let mut mouse_reset = mobile.load().unwrap();
     let mut next_touch = desktop.load().unwrap();
     mouse_reset.mouse = MouseSettings::default();

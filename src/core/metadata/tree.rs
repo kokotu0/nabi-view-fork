@@ -1,6 +1,3 @@
-//! Bounded, read-only presentation of embedded JSON. Built on the inspector's
-//! worker, never by the paint loop. Values are owned once, rather than storing
-//! a serialized copy of every ancestor in a large ComfyUI graph.
 use crate::core::metadata::Metadata;
 use serde_json::Value;
 
@@ -22,8 +19,6 @@ pub(crate) struct Node {
     pub key: String,
     kind: Kind,
     pub children: Vec<usize>,
-    // A field's original JSON, or a JSON document encoded inside a JSON string.
-    // Keeping this also preserves the string type when copying its parent.
     original: Option<String>,
 }
 
@@ -39,8 +34,6 @@ impl Node {
         }
     }
 
-    // `query` is already lowercased. Containers match by key only; their
-    // values are matched through their children.
     fn matches(&self, query: &str) -> bool {
         let contains = |text: &str| text.to_lowercase().contains(query);
         contains(&self.key)
@@ -59,8 +52,6 @@ impl Node {
     }
 
     pub fn label(&self, chunk: usize, nested: bool) -> String {
-        // Continuations flow directly beneath the preceding text instead of
-        // repeating the metadata key at each internal layout boundary.
         if chunk > 0 {
             return value_chunk(&self.value_text(), chunk).to_owned();
         }
@@ -221,8 +212,6 @@ impl Tree {
         }
     }
 
-    // One continuous list. The UI virtualizes rows; long values are split only
-    // internally to bound each text layout job, never into user-facing pages.
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         for &root in &self.roots {
@@ -231,8 +220,6 @@ impl Tree {
         rows
     }
 
-    /// Rows whose key or value contains `query`, ignoring case. Ancestors stay
-    /// as the path to a match, and a matching branch keeps all its descendants.
     pub fn filtered_rows(&self, query: &str) -> Vec<Row> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -283,10 +270,6 @@ impl Tree {
     }
 }
 
-// ComfyUI's WebP/AVIF EXIF fields contain prompt:JSON or workflow:JSON.
-// Recognize those field envelopes without interpreting arbitrary prose as JSON.
-// Nested serialized JSON strings use the same bounded decoder. The caller keeps
-// the untouched original for copying, including prefixes and string escaping.
 fn json_document(text: &str, field: bool) -> Option<(Value, Option<&'static str>)> {
     let mut text = std::borrow::Cow::Borrowed(text);
     let mut prefix = None;
@@ -314,8 +297,6 @@ fn json_document(text: &str, field: bool) -> Option<(Value, Option<&'static str>
     None
 }
 
-// serde_json keeps its recursion limit enabled. Inspect the parsed document
-// before retaining/expanding it; over-budget documents remain copyable text.
 fn json_size(value: &Value, depth: usize, remaining: usize) -> Option<usize> {
     if depth > JSON_DEPTH_LIMIT || remaining == 0 {
         return None;
@@ -413,7 +394,6 @@ mod tests {
 
     #[test]
     fn comfyui_exif_prefixes_expand_and_preserve_original_copies() {
-        // ComfyUI stores workflow:JSON in Make and prompt:JSON in Model.
         let workflow = r#"workflow:{"nodes":[{"id":1}]}"#;
         let prompt =
             r#"prompt:{"1":{"inputs":{"text":"\ubcc4\ubc24","seed":18446744073709551615}}}"#;
@@ -421,7 +401,7 @@ mod tests {
         let mut offset = 38u32;
         for (tag, text) in [(0x010fu16, workflow), (0x0110, prompt)] {
             exif.extend(tag.to_le_bytes());
-            exif.extend(2u16.to_le_bytes()); // TIFF ASCII, including the trailing NUL.
+            exif.extend(2u16.to_le_bytes());
             exif.extend((text.len() as u32 + 1).to_le_bytes());
             exif.extend(offset.to_le_bytes());
             offset += text.len() as u32 + 1;
@@ -546,12 +526,10 @@ mod tests {
         };
         assert_eq!(tree.filtered_rows("").len(), tree.rows().len());
         assert_eq!(tree.filtered_rows("   ").len(), tree.rows().len());
-        // A value match keeps its ancestors but not its siblings.
         assert_eq!(
             shown("  starry "),
             [("prompt", 0), ("6", 1), ("inputs", 2), ("text", 3)]
         );
-        // A key match keeps its whole branch.
         assert_eq!(
             shown("INPUTS"),
             [
@@ -570,7 +548,6 @@ mod tests {
             [("prompt", 0), ("3", 1), ("inputs", 2), ("seed", 3)]
         );
         assert_eq!(shown("comfy"), [("Software", 0)]);
-        // Container summaries such as "{…} (2)" are not values.
         assert!(shown("…").is_empty());
         assert!(shown("missing").is_empty());
     }

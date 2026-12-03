@@ -9,8 +9,6 @@ import os
 from pathlib import Path
 import sys
 
-# These pure-Python build dependencies are pinned in vendor/dmg-layout/UPSTREAM.md.
-# Import them directly: packaging must not require pip or a network connection.
 sys.dont_write_bytecode = True
 VENDOR = Path(__file__).resolve().parents[2] / "vendor" / "dmg-layout"
 for package in ("ds_store", "mac_alias"):
@@ -34,9 +32,6 @@ BACKGROUND = ".background/background.tiff"
 
 
 def background_alias():
-    # Resolve against the eventual volume, not the build machine's staging path
-    # or inode numbers. Chromium uses this same offline alias strategy:
-    # https://chromium.googlesource.com/chromium/src/+/9c363bb2863cd723978a8a245719389a7bf1c20e/chrome/installer/mac/generate_dsstore.py
     date = datetime.datetime(2000, 5, 7, 21, 10, tzinfo=datetime.timezone.utc)
     volume = VolumeInfo(
         name=VOLUME_NAME,

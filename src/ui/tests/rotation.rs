@@ -1,6 +1,5 @@
 use super::*;
 
-/// Read source corners from the actual painted mesh, in screen TL/TR/BR/BL order.
 fn canvas_corners(window: &TestWindow) -> Vec<[egui::Pos2; 4]> {
     window
         .paint
@@ -65,7 +64,6 @@ fn rotation_and_screen_flips_follow_each_command_without_changing_source_pixels(
         egui::pos2(0., 1.),
     ];
     assert_eq!(canvas_corners(&window), vec![expected]);
-    // Clockwise/counterclockwise and both mirrors must compose in screen space.
     for key in [
         Key::R,
         Key::T,
@@ -103,7 +101,6 @@ fn rotation_and_screen_flips_follow_each_command_without_changing_source_pixels(
     }
     assert_eq!(std::fs::read(&path).unwrap(), original);
 
-    // The retired U binding no longer flips the image.
     let before = saved_viewer_settings(&window);
     window.draw(Some(Key::U));
     assert_eq!(saved_viewer_settings(&window), before);

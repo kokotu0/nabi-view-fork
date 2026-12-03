@@ -1,4 +1,3 @@
-//! Small, embedded credits list; complete notices remain in the distribution.
 use serde::Deserialize;
 use std::sync::OnceLock;
 

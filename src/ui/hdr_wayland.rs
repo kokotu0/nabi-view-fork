@@ -1,6 +1,3 @@
-//! Read-only Wayland color-management output queries. WSI owns the surface color
-//! description; this separate connection never changes the user's output mode.
-//! Missing protocol, output, HDR encoding or luminance info selects SDR.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 use std::{
     collections::HashMap,
@@ -31,7 +28,6 @@ struct State {
     outputs: HashMap<u32, Output>,
     sync_done: bool,
 }
-/// Called by the display monitor off the rendering thread.
 pub(super) fn display_range(name: &str) -> Option<(f32, f32)> {
     let deadline = Instant::now() + Duration::from_secs(2);
     let connection = Connection::connect_to_env().ok()?;
@@ -124,8 +120,6 @@ impl Dispatch<wl_callback::WlCallback, ()> for State {
 }
 
 fn range(tf: u32, maximum: f32, reference: f32, target: Option<f32>) -> Option<(f32, f32)> {
-    // Protocol transfer enum: ext_linear=5, ST2084 PQ=11, HLG=13. An ordinary
-    // wide-gamut SDR profile must not be mistaken for HDR just because FP16 exists.
     if !matches!(tf, 5 | 11 | 13) || !reference.is_finite() || reference <= 0. {
         return None;
     }

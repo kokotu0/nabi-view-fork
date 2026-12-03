@@ -1,4 +1,3 @@
-//! Native borderless resize handles and device-local normal-window geometry.
 use crate::core::settings::valid_window_size;
 use crate::storage::Store;
 use eframe::egui::{self, CursorIcon, Pos2, Rect, ResizeDirection};
@@ -17,7 +16,6 @@ pub(super) fn reset_drag(ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove::<bool>(id));
 }
 
-/// Start native movement once, only after movement from a live primary press.
 pub(super) fn drag(ctx: &egui::Context, response: &egui::Response) {
     if !response.is_pointer_button_down_on()
         || !ctx.input(|i| {
@@ -89,7 +87,6 @@ fn handles(rect: Rect) -> [(Rect, ResizeDirection, CursorIcon); 8] {
     ]
 }
 
-/// Call after the viewer's windows/overlays, so these narrow areas own edge input.
 pub fn resize(ctx: &egui::Context) {
     if ctx.input(|i| {
         let viewport = i.viewport();
@@ -106,8 +103,6 @@ pub fn resize(ctx: &egui::Context) {
             .default_size(rect.size())
             .constrain(false)
             .fade_in(false)
-            // One drag target per edge: an equally sized draggable Area would
-            // compete with its child in egui's nearest-widget hit testing.
             .sense(egui::Sense::hover())
             .movable(false)
             .show(ctx, |ui| {
@@ -131,7 +126,6 @@ pub struct WindowSizeState {
 }
 
 impl WindowSizeState {
-    /// Observe only native, normal-window dimensions in logical points.
     pub fn observe(&mut self, ctx: &egui::Context, store: Option<&Store>) -> Result<(), String> {
         let (size, now) = ctx.input(|i| {
             let viewport = i.viewport();
@@ -151,7 +145,6 @@ impl WindowSizeState {
         }
         if self.latest != self.saved {
             if now >= self.save_at {
-                // Back off after a failure as well; don't retry at the render frame rate.
                 self.save_at = now + SAVE_DELAY;
                 ctx.request_repaint_after(Duration::from_secs_f64(SAVE_DELAY));
                 self.flush(store)?;
@@ -169,7 +162,6 @@ impl WindowSizeState {
         }
     }
 
-    /// Flush the final pending normal size on close, even during the debounce period.
     pub fn flush(&mut self, store: Option<&Store>) -> Result<(), String> {
         if self.latest == self.saved {
             return Ok(());
@@ -201,7 +193,6 @@ mod tests {
         for (rect, direction, cursor) in handles(screen) {
             let ctx = egui::Context::default();
             let point = rect.center();
-            // Area sizing is non-interactive; register its settled hit target next.
             let _ = ctx.run_pass(input(Vec::new()), resize);
             let _ = ctx.run_pass(input(Vec::new()), resize);
             let hovered = ctx.run_pass(input(vec![egui::Event::PointerMoved(point)]), resize);

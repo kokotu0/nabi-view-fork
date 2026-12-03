@@ -1,4 +1,3 @@
-//! UI language selection and immutable, embedded message catalogs.
 mod catalogs;
 mod language;
 mod resolve;
@@ -10,8 +9,6 @@ use std::{cell::Cell, collections::BTreeMap, sync::OnceLock};
 static CATALOGS: [OnceLock<BTreeMap<String, String>>; catalogs::SOURCES.len()] =
     [const { OnceLock::new() }; catalogs::SOURCES.len()];
 thread_local! { static CURRENT: Cell<usize> = const { Cell::new(0) }; }
-// Android owns a separate Java UI thread for native permission/folder dialogs.
-// Its text must follow the Rust viewer, not that thread's default catalog.
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 static NATIVE_CURRENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 fn catalog(index: usize) -> &'static BTreeMap<String, String> {
@@ -98,7 +95,6 @@ fn translate_at(index: usize, key: &str) -> &str {
         .map(String::as_str)
         .unwrap_or(key)
 }
-/// Named values are inserted once and never interpreted as message syntax.
 pub fn format(key: &str, arguments: &[(&str, &str)]) -> String {
     let message = tr(key);
     let mut result = String::with_capacity(message.len());
@@ -111,8 +107,6 @@ pub fn format(key: &str, arguments: &[(&str, &str)]) -> String {
         };
         let name = &rest[start + 1..start + 1 + end];
         if let Some((_, value)) = arguments.iter().find(|(key, _)| *key == name) {
-            // Keep paths, numbers and native language names together in RTL sentences.
-            // Source metadata stays untouched; this affects display templates only.
             if is_rtl() && name != "label" {
                 result.push('\u{2068}');
             }

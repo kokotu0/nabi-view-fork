@@ -1,4 +1,3 @@
-//! Match ordered OS language preferences without OS calls.
 use super::Language;
 pub fn resolve(preferred: &[String]) -> Language {
     preferred

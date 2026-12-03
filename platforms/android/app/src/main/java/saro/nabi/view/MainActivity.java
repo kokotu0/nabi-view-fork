@@ -1,8 +1,8 @@
-// API review 2026-11-08: https://developer.android.com/training/data-storage/shared/documents-files
 package saro.nabi.view;
 
 import android.app.NativeActivity;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
@@ -59,17 +59,12 @@ public final class MainActivity extends NativeActivity {
     private WindowInfoTrackerCallbackAdapter foldTracker;
     private List<Rect> windowFolds = List.of();
     private final Consumer<WindowLayoutInfo> foldListener = this::windowLayoutChanged;
-    // -1 is not attached/known yet, 0 is a standalone window, 1 is windowed.
-    // The sentinel ensures that the first snapshot reaches the Rust host.
     private int reportedWindowMode = Integer.MIN_VALUE;
     private final AtomicLong orientationRequest = new AtomicLong();
     private String pendingExport;
     private String pendingPhotoCollection;
-    // UI-thread-owned dialog and query. Every result belongs to both identities.
     private PhotoFolderDialog photoFolderDialog;
     private android.os.CancellationSignal photoFolderQuery;
-    // Only the currently owned, fully authorized MediaStore batch is reusable.
-    // Epochs invalidate imports spanning a lifecycle, permission or media change.
     private final AtomicLong sourceEpoch = new AtomicLong(1);
     private static final AtomicLong sourceTokens = new AtomicLong();
     private volatile boolean sourceResumed;
@@ -103,25 +98,18 @@ public final class MainActivity extends NativeActivity {
         long modifiedMillis, int kind);
     private native void nativeMediaChanged(boolean fullAccessLost);
     private static native boolean nativeSupportsImage(String displayName);
-    // Source kinds for nativeDocumentDeferred/openSource; must match android_media.rs.
     private static final int KIND_MEDIA = 1, KIND_DOCUMENT = 2, KIND_MEDIA_PARTIAL = 3;
     private boolean fullPhotoAccess;
     private long pickerRequest;
 
-    // Reopen is called from Rust, while picker requests run on the UI thread.
-    // Reserve both through one monitor so they cannot start together.
     private synchronized boolean reservePicker() {
         if (pickerBusy || !nativeReady || isFinishing() || isDestroyed()) return false;
         pickerBusy = true;
         ++pickerRequest;
-        // Only a successful reservation supersedes a return to home. A busy
-        // worker keeps its reservation until its final callback has drained.
         nativeRequestStarted();
         return true;
     }
 
-    /** Fallback imports can nest. Release only after their outer worker has
-     * drained every native callback, and never release a newer reservation. */
     private synchronized void finishPickerWorker() {
         long request = pickerRequest;
         try {
@@ -131,11 +119,9 @@ public final class MainActivity extends NativeActivity {
                 }
             }));
         } catch (java.util.concurrent.RejectedExecutionException destroyed) {
-            // onDestroy already released the reservation and native host.
         }
     }
 
-    /** Advisory system memory, excluding Android's low-memory reserve. */
     public long[] memorySnapshot() {
         android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
         if (manager == null) return null;
@@ -144,10 +130,6 @@ public final class MainActivity extends NativeActivity {
         return new long[]{memory.totalMem, memory.lowMemory ? 0 : Math.max(0, memory.availMem - memory.threshold)};
     }
 
-    /** HDR capability and current headroom for this Activity's display only.
-     * A zero element means unavailable; ratio 1 is a valid lack of headroom.
-     * Desired peak is content metadata, not the current peak used in the ratio.
-     */
     public float[] hdrDisplay() {
         android.view.Display display = getDisplay();
         if (display == null || !display.isValid()) return null;
@@ -167,10 +149,9 @@ public final class MainActivity extends NativeActivity {
     }
 
     @Override public void onCreate(Bundle state) {
-        // Small bundled notices are copied before the Rust host reads them.
         try (InputStream source = getAssets().open("THIRD_PARTY_NOTICES.txt")) {
             Files.copy(source, new File(getCacheDir(), "THIRD_PARTY_NOTICES.txt").toPath(), StandardCopyOption.REPLACE_EXISTING);
-        } catch (Exception ignored) { /* Viewer reports missing notices. */ }
+        } catch (Exception ignored) {  }
         super.onCreate(state);
     }
 
@@ -255,8 +236,6 @@ public final class MainActivity extends NativeActivity {
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        // The Rust UI owns translation/RTL layout. Notify its thread instead
-        // of recreating NativeActivity when app or system locales change.
         if (nativeReady) nativeLocaleChanged();
         refreshWindowMode();
         if (photoFolderDialog != null && photoFolderDialog.isShowing()) {
@@ -270,7 +249,6 @@ public final class MainActivity extends NativeActivity {
         sourceResumed = true;
         observeMediaSources();
         reportPhotoAccess();
-        // Covers an OS app-language change while this Activity was stopped.
         if (nativeReady) nativeLocaleChanged();
         refreshWindowMode();
         if (photoFolderDialog != null && photoFolderDialog.isShowing()) loadPhotoFolders(photoFolderDialog);
@@ -301,14 +279,11 @@ public final class MainActivity extends NativeActivity {
     private synchronized void observeMediaSources() {
         if (sourceObserverReady || !nativeReady || isDestroyed()) return;
         try {
-            // Observe the authority so concrete and synthetic external-volume
-            // notifications both invalidate the same conservative epoch.
             getContentResolver().registerContentObserver(Uri.parse("content://media"), true, sourceObserver);
             sourceObserverReady = true;
         } catch (Exception unavailable) { sourceObserverReady = false; }
     }
 
-    /** Fast final guard after a worker has validated MediaStore generations. */
     public long sourceReuseEpoch() {
         return sourceResumed && sourceObserverReady && nativeReady && !isDestroyed() && canReadAllPhotos()
             ? sourceEpoch.get() : 0;
@@ -342,9 +317,8 @@ public final class MainActivity extends NativeActivity {
             long epoch = sourceReuseEpoch();
             if (!snapshot.matchesContent(epoch, epoch != 0, versions)) return;
             mediaSnapshot = snapshot;
-            // Keep the starting epoch: changes during import never bless old pixels.
             nativeSourceSnapshot(snapshot.token);
-        } catch (Exception unavailable) { /* Successful imports still open without reuse. */ }
+        } catch (Exception unavailable) {  }
     }
 
     private boolean reuseMediaSource(String source, long token, String volume) {
@@ -356,8 +330,6 @@ public final class MainActivity extends NativeActivity {
             if (!snapshot.matches(source, token, epoch, epoch != 0, versions)) return false;
             synchronized (this) {
                 if (sourceReuseEpoch() != epoch) return false;
-                // The Rust UI rechecks epoch and batch identity before reusing.
-                // Its fallback request waits for this monitor to release busy.
                 if (!nativeSourceReused(token, epoch)) return false;
                 pickerBusy = false;
             }
@@ -374,8 +346,6 @@ public final class MainActivity extends NativeActivity {
         refreshWindowMode(getWindow().getDecorView().getRootWindowInsets());
     }
 
-    // Activity window state owns this policy, independent of display size,
-    // external display attachment, and whether the viewer hides its controls.
     private void refreshWindowMode(WindowInsets insets) {
         if (!nativeReady || isFinishing() || isDestroyed()) return;
         View decor = getWindow().getDecorView();
@@ -384,7 +354,6 @@ public final class MainActivity extends NativeActivity {
             : insets.isVisible(WindowInsets.Type.captionBar()) ? 1 : 0;
         if (state == reportedWindowMode) return;
         reportedWindowMode = state;
-        // Invalidate requests queued for the previous window environment.
         orientationRequest.incrementAndGet();
         if (state != 0) applyOrientation(0);
         nativeWindowModeChanged(state);
@@ -440,27 +409,22 @@ public final class MainActivity extends NativeActivity {
             else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         });
     }
-    /** 0 follows the system rotation setting, 1 locks portrait, 2 locks landscape. */
     public void setOrientation(int mode) {
         long request = orientationRequest.incrementAndGet();
         runOnUiThread(() -> {
             if (!nativeReady || isFinishing() || isDestroyed() || request != orientationRequest.get()) return;
-            // The window may have changed while this request was in the queue.
             refreshWindowMode();
             if (request != orientationRequest.get()) return;
             applyOrientation(reportedWindowMode == 0 ? mode : 0);
         });
     }
     private void applyOrientation(int mode) {
-        // A standalone "auto" explicitly restores the user's OS rotation preference.
-        // UNSPECIFIED delegates to device-specific policy; retain it for OS-managed windows.
         int orientation = reportedWindowMode != 0 ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 : mode == 1 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 : mode == 2 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 : ActivityInfo.SCREEN_ORIENTATION_USER;
         if (getRequestedOrientation() != orientation) setRequestedOrientation(orientation);
     }
-    /** Viewer full screen hides the status and navigation bars until swiped in. */
     public void setImmersive(boolean enabled) {
         runOnUiThread(() -> {
             WindowInsetsController controller = getWindow().getInsetsController();
@@ -484,7 +448,7 @@ public final class MainActivity extends NativeActivity {
                 send.setClipData(android.content.ClipData.newRawUri(file.getName(), uri));
                 send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(Intent.createChooser(send, null));
-            } catch (Exception ignored) { /* No share target or the copy is gone. */ }
+            } catch (Exception ignored) {  }
         });
     }
     public void pickFolder() {
@@ -498,8 +462,6 @@ public final class MainActivity extends NativeActivity {
         try { startActivityForResult(intent, PICK_FOLDER); }
         catch (Exception error) { nativeBeginFolder(); nativeError(); nativeFinish(); pickerBusy = false; }
     }
-    /** Includes indexed images in Download, whose SAF root is not selectable.
-     * The worker queries only MediaStore rows currently allowed by the OS. */
     private void showPhotoFolders() {
         if (!nativeReady || isDestroyed() || isFinishing()) { pickerBusy = false; return; }
         cancelPhotoFolderQuery();
@@ -535,7 +497,6 @@ public final class MainActivity extends NativeActivity {
         loadPhotoFolders(dialog);
     }
 
-    /** Dismissed handoffs retain the picker reservation for the next operation. */
     private boolean takePhotoFolderDialog(PhotoFolderDialog dialog) {
         if (photoFolderDialog != dialog) return false;
         photoFolderDialog = null;
@@ -565,7 +526,7 @@ public final class MainActivity extends NativeActivity {
                 folders = readable ? PhotoFolders.list(getContentResolver(), query) : new ArrayList<>();
             } catch (android.os.OperationCanceledException cancelled) {
                 if (query.isCanceled()) return;
-            } catch (Exception unavailable) { /* A failed query is distinct from an empty folder list. */ }
+            } catch (Exception unavailable) {  }
             final List<PhotoFolders.Folder> choices = folders;
             runOnUiThread(() -> {
                 if (photoFolderDialog != dialog || photoFolderQuery != query || query.isCanceled()
@@ -582,6 +543,7 @@ public final class MainActivity extends NativeActivity {
     }
     private static final int PICK_OUTPUT = 106;
     private String outputSourceId;
+    private boolean rememberOutputWrite;
     private native void nativeOutputFolder(String json);
 
     private Uri sourceDirectory(String sourceId) {
@@ -597,7 +559,7 @@ public final class MainActivity extends NativeActivity {
         } catch (Exception unavailable) { return null; }
     }
 
-    public void pickOutputFolder(String sourceId, boolean prompt) {
+    public void pickOutputFolder(String sourceId, boolean prompt, boolean rememberWrite) {
         if (!prompt) {
             imports.execute(() -> outputSelection(sourceDirectory(sourceId), sourceId, false));
             return;
@@ -607,6 +569,7 @@ public final class MainActivity extends NativeActivity {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             outputSourceId = sourceId;
+            rememberOutputWrite = rememberWrite;
             intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             Uri initial = sourceDirectory(sourceId);
             if (initial != null) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial);
@@ -615,7 +578,6 @@ public final class MainActivity extends NativeActivity {
         });
     }
 
-    // Compare provider document IDs only within their issuing authority.
     private boolean containsSource(Uri directory, String sourceId) {
         if (sourceId == null || sourceId.isEmpty()) return false;
         String parentId = DocumentsContract.getDocumentId(directory);
@@ -637,8 +599,6 @@ public final class MainActivity extends NativeActivity {
                             && parentId.equals(path.getPath().get(path.getPath().size() - 2))) return true;
                 }
             } else if (isPhotoCollection(sourceId) || "media-folder".equals(record.optString("kind"))) {
-                // MediaStore and SAF use different identities. Compare one
-                // image in this directory using Android's provider mapping.
                 Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(directory, parentId);
                 String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE};
                 try (Cursor cursor = getContentResolver().query(children, columns, null, null, null)) {
@@ -655,7 +615,7 @@ public final class MainActivity extends NativeActivity {
                     }
                 }
             }
-        } catch (Exception unavailable) { /* No provider identity for this directory. */ }
+        } catch (Exception unavailable) {  }
         return false;
     }
 
@@ -674,21 +634,33 @@ public final class MainActivity extends NativeActivity {
                 while (cursor.moveToNext()) names.put(cursor.getString(0));
             }
             nativeOutputFolder(new JSONObject().put("id", id).put("same_source", sameSource).put("token", directory.toString())
-                .put("label", displayName(directory, false)).put("names", names).toString());
+                .put("label", displayName(directory, false))
+                .put("display_path", "com.android.externalstorage.documents".equals(directory.getAuthority())
+                    ? DocumentsContract.getDocumentId(directory) : displayName(directory, false))
+                .put("names", names).toString());
         } catch (Exception error) { nativeOutputFolder(null); }
     }
 
-    // Called on the conversion worker. createDocument creates a fresh child,
-    // but a provider may silently give it a numbered name after a collision.
     public int storeConverted(String json) {
         Uri created = null;
         try {
             JSONArray args = new JSONArray(json);
-            Uri parent = Uri.parse(args.getString(0));
-            created = DocumentsContract.createDocument(getContentResolver(), parent, args.getString(3), args.getString(2));
+            boolean downloads = "downloads".equals(args.getString(0));
+            if (downloads) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, args.getString(2));
+                values.put(MediaStore.MediaColumns.MIME_TYPE, args.getString(3));
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                created = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            } else {
+                Uri parent = Uri.parse(args.getString(0));
+                created = DocumentsContract.createDocument(getContentResolver(), parent, args.getString(3), args.getString(2));
+            }
             if (created == null) return -1;
             if (!args.getString(2).equals(displayName(created, false))) {
-                return DocumentsContract.deleteDocument(getContentResolver(), created) ? 1 : -1;
+                deleteOutput(created, downloads);
+                return 1;
             }
             try (InputStream in = new FileInputStream(args.getString(1));
                  OutputStream out = getContentResolver().openOutputStream(created, "w")) {
@@ -696,11 +668,23 @@ public final class MainActivity extends NativeActivity {
                 byte[] bytes = new byte[65536];
                 for (int n; (n=in.read(bytes)) != -1;) out.write(bytes,0,n);
             }
+            if (downloads) {
+                ContentValues complete = new ContentValues();
+                complete.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                if (getContentResolver().update(created, complete, null, null) != 1)
+                    throw new java.io.IOException("Could not publish download");
+            }
             return 0;
         } catch (Exception error) {
-            if (created != null) try { DocumentsContract.deleteDocument(getContentResolver(), created); } catch (Exception ignored) {}
+            if (created != null) try { deleteOutput(created, MediaStore.AUTHORITY.equals(created.getAuthority())); } catch (Exception ignored) {}
             return -1;
         }
+    }
+
+    private void deleteOutput(Uri uri, boolean downloads) throws java.io.IOException {
+        boolean deleted = downloads ? getContentResolver().delete(uri, null, null) == 1
+            : DocumentsContract.deleteDocument(getContentResolver(), uri);
+        if (!deleted) throw new java.io.IOException("Could not remove incomplete output");
     }
 
     public void exportSettings(String path) {
@@ -720,7 +704,6 @@ public final class MainActivity extends NativeActivity {
             if (!reservePicker()) return;
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            // Providers often label JSON as text or generic data.
             intent.setType("*/*");
             try { startActivityForResult(intent, IMPORT_SETTINGS); }
             catch (Exception error) { pickerBusy = false; nativeSettings(-1); }
@@ -731,7 +714,6 @@ public final class MainActivity extends NativeActivity {
             if (!reservePicker()) return;
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            // Some providers do not classify JXL/AVIF/RAW as image/*.
             intent.setType("*/*");
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
@@ -748,9 +730,13 @@ public final class MainActivity extends NativeActivity {
                     if (picked == null) { nativeOutputFolder(null); return; }
                     Uri dir = DocumentsContract.buildDocumentUriUsingTree(picked, DocumentsContract.getTreeDocumentId(picked));
                     boolean same = containsSource(dir, outputSourceId);
+                    if (rememberOutputWrite) {
+                        getContentResolver().takePersistableUriPermission(picked, data.getFlags()
+                            & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+                    }
                     String id = rememberSource(java.util.Collections.singletonList(picked), true, data.getFlags());
                     outputSelection(dir, id, same);
-                } finally { finishPickerWorker(); }
+                } catch (SecurityException unavailable) { nativeOutputFolder(null); } finally { finishPickerWorker(); }
             });
             return;
         }
@@ -767,7 +753,7 @@ public final class MainActivity extends NativeActivity {
                     byte[] buffer = new byte[8192];
                     for (int count; (count = input.read(buffer)) > 0; ) output.write(buffer, 0, count);
                     saved = true;
-                } catch (Exception ignored) { /* Reported below. */ }
+                } catch (Exception ignored) {  }
                 finally { nativeExportResult(saved); finishPickerWorker(); }
             });
             return;
@@ -776,7 +762,6 @@ public final class MainActivity extends NativeActivity {
             if (picked == null) { pickerBusy = false; return; }
             imports.execute(() -> {
                 try (ParcelFileDescriptor descriptor = getContentResolver().openFileDescriptor(picked, "r")) {
-                    // Rust owns and closes the detached descriptor.
                     nativeSettings(descriptor == null ? -1 : descriptor.detachFd());
                 } catch (Exception error) { nativeSettings(-1); }
                 finally { finishPickerWorker(); }
@@ -808,11 +793,10 @@ public final class MainActivity extends NativeActivity {
         Uri document = folder ? DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri)) : uri;
         try (Cursor cursor = getContentResolver().query(document, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst() && cursor.getString(0) != null) return cursor.getString(0);
-        } catch (Exception ignored) { /* Stable ID remains usable without a label. */ }
+        } catch (Exception ignored) {  }
         return "Selected documents";
     }
 
-    /** Saves only OS-granted read access. URIs stay in the app's private state. */
     private String rememberSource(List<Uri> uris, boolean folder, int flags) {
         if (uris.isEmpty() || uris.size() > 128 || (flags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) == 0) return null;
         try {
@@ -828,12 +812,12 @@ public final class MainActivity extends NativeActivity {
                 try {
                     JSONObject record = new JSONObject((String)entry.getValue());
                     if (!record.has("directory") && record.getBoolean("folder") == folder && record.getJSONArray("uris").toString().equals(identity)) return entry.getKey();
-                } catch (Exception ignored) { /* Ignore a corrupt record; do not execute it. */ }
+                } catch (Exception ignored) {  }
             }
             String id = UUID.randomUUID().toString();
             JSONObject record = new JSONObject().put("folder", folder).put("uris", values).put("name", displayName(uris.get(0), folder));
             return grants.edit().putString(id, record.toString()).commit() ? id : null;
-        } catch (Exception denied) { return null; /* The current, temporary grant can still be used. */ }
+        } catch (Exception denied) { return null;  }
     }
 
     private void reportSource(String id, String fallback) {
@@ -845,8 +829,6 @@ public final class MainActivity extends NativeActivity {
     }
 
     private void importPickedDocuments(List<Uri> uris, int flags) {
-        // An explicit multi-selection remains that selection. A single image
-        // expands only through existing media permission or a saved tree grant.
         if (uris.size() == 1) {
             Uri selected = uris.get(0);
             if (canReadPhotos()) {
@@ -856,7 +838,7 @@ public final class MainActivity extends NativeActivity {
             try {
                 String mime = getContentResolver().getType(selected);
                 if (mime != null && mime.startsWith("image/") && importGrantedParent(selected)) return;
-            } catch (Exception unavailable) { /* The original document remains usable. */ }
+            } catch (Exception unavailable) {  }
         }
         importDocuments(uris, rememberSource(uris, false, flags));
         if (uris.size() == 1) {
@@ -866,7 +848,7 @@ public final class MainActivity extends NativeActivity {
                     if (!isDestroyed()) android.widget.Toast.makeText(this,
                         nativeText("single-image-access"), android.widget.Toast.LENGTH_LONG).show();
                 });
-            } catch (Exception ignored) { /* The selected document was still opened. */ }
+            } catch (Exception ignored) {  }
         }
     }
 
@@ -889,7 +871,6 @@ public final class MainActivity extends NativeActivity {
             begun = true;
             String source = rememberMediaFolder(folder);
             if (source != null) nativeSource(source, folder.label());
-            // Stage the user's chosen image first, even when it sorts later.
             if (selected != null) {
                 try (ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(selected.uri, "r")) {
                     if (fd != null && selected.name != null) {
@@ -904,8 +885,6 @@ public final class MainActivity extends NativeActivity {
                 if (selected != null && selected.id == item) continue;
                 String name = cursor.getString(1);
                 if (name == null) { reusable = false; continue; }
-                // Metadata only: Rust opens the item through openSource when it
-                // first needs pixels. DATE_MODIFIED is in seconds.
                 imported++;
                 if (!nativeDocumentDeferred(name, folder.volume + "\n" + item,
                         cursor.isNull(2) ? 0 : cursor.getLong(2),
@@ -915,7 +894,6 @@ public final class MainActivity extends NativeActivity {
         } catch (Exception unavailable) {
             reusable = false;
             if (!begun && selected != null) {
-                // Losing permission to list must not lose access to the picked file.
                 importDocuments(java.util.Collections.singletonList(selected.uri), null);
                 return;
             }
@@ -927,8 +905,6 @@ public final class MainActivity extends NativeActivity {
         }
     }
 
-    /** A single document grant never grants its parent. Ask the provider for a
-     * parent only through an already persisted, readable tree for this authority. */
     private boolean importGrantedParent(Uri selected) {
         if (!DocumentsContract.isDocumentUri(this, selected)) return false;
         for (android.content.UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
@@ -952,7 +928,7 @@ public final class MainActivity extends NativeActivity {
                 if (!getSharedPreferences("document-grants", MODE_PRIVATE).edit().putString(id, record.toString()).commit()) id = null;
                 importFolder(tree, id, parent, selected);
                 return true;
-            } catch (Exception unavailable) { /* This grant does not cover the selected document. */ }
+            } catch (Exception unavailable) {  }
         }
         return false;
     }
@@ -974,16 +950,13 @@ public final class MainActivity extends NativeActivity {
         finally { nativeFinish(); finishPickerWorker(); }
     }
 
-    /** Called by Rust with an opaque local ID, never a user-supplied URI. */
     public boolean reopenSource(String id) { return reopenSourceCached(id, 0); }
 
-    /** A token only proposes reuse of Rust's still-owned batch; it grants no access. */
     public synchronized boolean reopenSourceCached(String id, long token) {
         if (!id.matches("[A-Za-z0-9-]{8,64}") || !reservePicker()) return false;
         return reopenReservedSource(id, token);
     }
 
-    /** Permission handoffs keep the original request, including cancellation. */
     private boolean reopenReservedSource(String id, long token) {
         if (isPhotoCollection(id)) {
             if (canReadAllPhotos()) {
@@ -1037,8 +1010,6 @@ public final class MainActivity extends NativeActivity {
             : android.Manifest.permission.READ_EXTERNAL_STORAGE;
         return checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
-    /** Losing full photo access immediately invalidates listed MediaStore
-     * identities; gaining it needs nothing, since the next listing reports it. */
     private void reportPhotoAccess() {
         boolean full = canReadAllPhotos();
         if (nativeReady && fullPhotoAccess && !full) nativeMediaChanged(true);
@@ -1058,7 +1029,6 @@ public final class MainActivity extends NativeActivity {
         if (canReadPhotos()) imports.execute(() -> importPhotoCollection(id));
         else requestPhotoAccess(id);
     }
-    /** Called only from a user action, never repeatedly from onResume. */
     private void requestPhotoAccess(String destination) {
         pendingPhotoCollection = destination;
         int api = android.os.Build.VERSION.SDK_INT;
@@ -1096,7 +1066,6 @@ public final class MainActivity extends NativeActivity {
         if (request == READ_PHOTOS) completePhotoAccess();
     }
 
-    /** Both the cover and its collection use the same membership and order. */
     private Cursor queryPhotoCollection(String id, String[] columns, int limit, CancellationSignal signal) {
         String[] paths;
         switch (id) {
@@ -1115,8 +1084,6 @@ public final class MainActivity extends NativeActivity {
         return getContentResolver().query(PhotoFolders.IMAGES, columns, query, signal);
     }
 
-    /** Query only OS-authorized images, including Android 14 limited selections.
-     * Paths are MediaStore metadata filters, never filesystem access grants. */
     private void importPhotoCollection(String id) {
         int count = 0;
         boolean reusable = true;
@@ -1130,13 +1097,11 @@ public final class MainActivity extends NativeActivity {
                 android.provider.MediaStore.MediaColumns.DATE_MODIFIED,
                 android.provider.MediaStore.MediaColumns.VOLUME_NAME};
             int kind = mediaKind();
-            // No unbounded in-memory list; Rust enforces per-file/batch limits.
             try (Cursor cursor = queryPhotoCollection(id, columns, 0, null)) {
                 while (cursor != null && cursor.moveToNext()) {
                     String name = cursor.getString(1);
                     if (name == null) { reusable = false; continue; }
                     long item = cursor.getLong(0);
-                    // Stable unique names prevent duplicate camera filenames colliding.
                     name = item + "-" + name;
                     String volume = cursor.isNull(4)
                         ? android.provider.MediaStore.VOLUME_EXTERNAL : cursor.getString(4);
@@ -1154,12 +1119,11 @@ public final class MainActivity extends NativeActivity {
             nativeFinish(); finishPickerWorker();
         }
     }
-    /** Imports only this directory, using the actual granted tree for every URI. */
     private void importFolder(Uri tree, String id) {
         importFolder(tree, id, DocumentsContract.getTreeDocumentId(tree), null);
     }
     private void importFolder(Uri tree, String id, String directory, Uri selected) {
-        mediaSnapshot = null; // SAF providers have no universal reliable generation stamp.
+        mediaSnapshot = null;
         boolean selectedImported = false;
         try {
             if (!nativeBeginFolder()) return;
@@ -1186,7 +1150,6 @@ public final class MainActivity extends NativeActivity {
                     if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))
                         || name == null || java.util.Objects.equals(document, selectedId)) continue;
                     Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, document);
-                    // Metadata only; the tree grant is checked again when opened.
                     if (!nativeDocumentDeferred(name, uri.toString(),
                             cursor.isNull(3) ? 0 : cursor.getLong(3),
                             cursor.isNull(4) ? 0 : cursor.getLong(4), KIND_DOCUMENT)) break;
@@ -1196,8 +1159,6 @@ public final class MainActivity extends NativeActivity {
             if (selected != null && !selectedImported) {
                 importDocuments(java.util.Collections.singletonList(selected), null);
             } else if (!selectedImported) nativeError();
-            // Preserve the explicitly selected image if the parent grant was
-            // revoked while listing its neighbors.
         } finally { nativeFinish(); finishPickerWorker(); }
     }
     private static Uri sourceUri(int kind, String token) {
@@ -1216,8 +1177,6 @@ public final class MainActivity extends NativeActivity {
         return null;
     }
 
-    /** Called by Rust decode workers for a source this host listed earlier.
-     * Returns an owned read-only descriptor, or -1 when access is gone. */
     public int openSource(int kind, String token) {
         try {
             Uri uri = sourceUri(kind, token);
@@ -1258,7 +1217,6 @@ public final class MainActivity extends NativeActivity {
                     bitmap.recycle();
                     break;
                 } catch (java.io.IOException | IllegalArgumentException | SecurityException unavailable) {
-                    // A missing or inaccessible thumbnail may precede a readable image.
                 }
             }
         } finally {
@@ -1267,8 +1225,6 @@ public final class MainActivity extends NativeActivity {
         return null;
     }
 
-    /** MediaStore's cached thumbnail, as a software ARGB_8888 bitmap no larger
-     * than edge x edge. Called on Rust decode workers, never the UI thread. */
     public android.graphics.Bitmap loadMediaThumbnail(String token, int edge) {
         try {
             if (edge <= 0) return null;
@@ -1278,9 +1234,6 @@ public final class MainActivity extends NativeActivity {
         } catch (Exception | OutOfMemoryError unavailable) { return null; }
     }
 
-    /** Decodes an app-owned local file with ImageDecoder, scaled while decoding
-     * to at most maxSide and maxPixels, upright and in sRGB. original receives
-     * the header size. Returns null to let Rust use its own decoders. */
     public android.graphics.Bitmap decodeScaled(String path, int maxSide, long maxPixels, int[] original) {
         try {
             android.graphics.ImageDecoder.Source source = android.graphics.ImageDecoder.createSource(new File(path));
@@ -1298,8 +1251,6 @@ public final class MainActivity extends NativeActivity {
         } catch (Exception | OutOfMemoryError unavailable) { return null; }
     }
 
-    /** Native code copies raw ARGB_8888 bytes; convert other configs and keep
-     * the output within the size the Rust caller allocated for. */
     private static android.graphics.Bitmap softwareRgba(android.graphics.Bitmap bitmap, int maxSide, long maxPixels) {
         if (bitmap == null) return null;
         android.graphics.Bitmap result = bitmap;

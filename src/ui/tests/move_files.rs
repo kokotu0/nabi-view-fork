@@ -40,7 +40,6 @@ fn move_dialog_moves_checked_images_with_arrow_selection_and_enter() {
     window.draw(Some(Key::ArrowDown));
     window.draw(Some(Key::ArrowDown));
     window.draw(Some(Key::ArrowUp));
-    // Viewer navigation and destructive shortcuts are blocked while entering a path.
     window.draw(Some(Key::ArrowRight));
     let modifiers = egui::Modifiers {
         command: true,
@@ -208,7 +207,6 @@ fn move_dialog_controls_align_and_fit_at_each_window_width() {
                 )))
                 .unwrap()
                 .rect;
-            // The text button's actual painted background, including its padding.
             let submit = window
                 .paint
                 .iter()

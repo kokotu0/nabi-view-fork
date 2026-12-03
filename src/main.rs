@@ -12,5 +12,4 @@ fn main() -> eframe::Result {
 
 #[cfg(target_os = "android")]
 fn main() {
-    // Android starts the cdylib through NativeActivity, not this executable.
 }

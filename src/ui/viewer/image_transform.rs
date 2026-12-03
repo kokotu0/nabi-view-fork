@@ -1,4 +1,3 @@
-//! A display-only transform shared by whole images, retained frames and crops.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,7 +16,6 @@ impl ImageTransform {
         }
     }
 
-    /// Axis-aligned display dimensions; applying this twice restores the size.
     pub fn size(self, source: Vec2) -> Vec2 {
         if self.quarter_turns % 2 == 0 {
             source
@@ -72,7 +70,6 @@ impl ImageTransform {
     }
 
     pub fn paint(self, painter: &egui::Painter, texture: egui::TextureId, rect: Rect) {
-        // Rotating UVs avoids pixel copies and uses the same HDR texture path.
         let mut mesh = egui::epaint::Mesh::with_texture(texture);
         mesh.add_rect_with_uv(rect, uv(), Color32::WHITE);
         for vertex in &mut mesh.vertices {
@@ -122,8 +119,6 @@ mod tests {
 
     #[test]
     fn visible_detail_crop_round_trips_through_all_rotations_and_flips() {
-        // Use exact binary fractions to make incorrect axis/sign combinations
-        // visible independently from floating-point rounding.
         let source = Rect::from_min_max(egui::pos2(0.125, 0.25), egui::pos2(0.5, 0.875));
         for quarter_turns in 0..4 {
             for horizontal in [false, true] {

@@ -5,7 +5,6 @@ fn viewer(touch: TouchSettings, size: egui::Vec2) -> TestWindow {
     let mut window = TestWindow::sample_with_settings(&Settings {
         language: crate::i18n::Language::English,
         touch,
-        // Mobile gestures must not inherit any desktop gesture assignment.
         mouse: MouseSettings {
             double_click: "fullscreen".into(),
             right_click: "recent".into(),
@@ -142,8 +141,24 @@ fn default_double_tap_enters_and_leaves_fullscreen() {
     let center = egui::pos2(195., 400.);
     for visible in [false, true] {
         window.time += 1.;
-        window.click(center);
-        window.click(center);
+        for id in [1, 2] {
+            window.draw_events(
+                vec![
+                    touch(id, egui::TouchPhase::Start, center),
+                    Event::PointerMoved(center),
+                    pointer_button(center, true),
+                ],
+                egui::Modifiers::NONE,
+            );
+            window.draw_events(
+                vec![
+                    touch(id, egui::TouchPhase::End, center),
+                    pointer_button(center, false),
+                    Event::PointerGone,
+                ],
+                egui::Modifiers::NONE,
+            );
+        }
         window.draw(None);
         assert_eq!(window.titlebar_visible(), visible);
     }
@@ -262,7 +277,6 @@ fn touch_pinch_and_two_finger_pan_have_independent_switches() {
                 assert!(after.center().x < before.center().x - 20.);
                 assert!(after.center().y > before.center().y + 20.);
             } else {
-                // A fitted image stays centered even with two-finger pan enabled.
                 assert!(after.center().distance(before.center()) < 1.);
             }
             window.draw_events(

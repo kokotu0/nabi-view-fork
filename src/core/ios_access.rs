@@ -1,4 +1,3 @@
-//! Permission and recovery state; OS authorization never follows from a saved path.
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

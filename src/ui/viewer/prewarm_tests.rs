@@ -94,8 +94,6 @@ fn mobile_prewarm_clips_display_neighbors_without_changing_desktop_settings() {
         "desktop retains wrapping behavior"
     );
     let _mobile = MobilePreview::enable();
-    // Memory keeps the current page, five ahead and two behind; the rest of
-    // ±10 is prepared on disk only.
     assert_eq!(app.nearby_cache_paths(), app.files[..6]);
     assert_eq!(app.settings.cache_image_limit, 1000);
     app.focus_index = 500;
@@ -154,7 +152,6 @@ fn mobile_prewarm_prioritizes_visible_thumbnails_and_reuses_one_ticket() {
     );
     app.pictures.remove(&app.files[1]);
 
-    // A newly missing visible thumbnail displaces background range work.
     app.thumbs.remove(&app.files[1]);
     draw(&ctx, &mut app);
     assert_eq!(app.thumb_ticket.as_ref().map(|t| &t.1), Some(&app.files[1]));
@@ -168,7 +165,6 @@ fn mobile_prewarm_prioritizes_visible_thumbnails_and_reuses_one_ticket() {
         "failed warm thumbnails do not retry in a loop"
     );
 
-    // Navigation cancels the old work and queues the user's page first.
     app.focus(500);
     assert!(app.thumb_ticket.is_none());
     draw(&ctx, &mut app);

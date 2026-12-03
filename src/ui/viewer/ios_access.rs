@@ -1,4 +1,3 @@
-//! Recover a selected source without changing the user's authorization choices.
 use super::*;
 use crate::core::ios_access::{AccessIssue, PhotoStatus};
 
@@ -96,8 +95,6 @@ fn photo_access_controls(ui: &mut egui::Ui, status: PhotoStatus) -> Option<i32> 
     let mut selected = None;
     let actions = actions(true, status, false);
     if !actions.is_empty() {
-        // Settings lives in a vertical scroll area. Reserve only a button row,
-        // allowing wrapped rows to grow instead of centering in the remaining height.
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), forms::height()),
             crate::ui::direction::flow().with_main_wrap(true),
@@ -125,9 +122,6 @@ impl Viewer {
             self.library.open = true;
             return false;
         }
-        // Automatic revalidation already retains the user's current screen.
-        // Its early page must not open the library's backdrop or reset a photo
-        // the user is still viewing; let the normal full refresh finish.
         if self.ios_access.refreshing {
             return false;
         }
@@ -135,8 +129,6 @@ impl Viewer {
         true
     }
 
-    /// Native publication and UI consumption are separate moments. Recheck the
-    /// exact authorization/content stamp before retaining any seed texture.
     pub(super) fn accept_ios_selection(
         &mut self,
         selection: crate::core::documents::ImportBatch,
@@ -244,7 +236,6 @@ impl Viewer {
         if focus != self.focus_index {
             self.focus(focus);
         }
-        // Same owned batch: retain decoded pages, thumbnails, zoom and checks.
         self.library.open = false;
         self.menu_open = false;
         self.last_error.clear();
@@ -278,7 +269,6 @@ impl Viewer {
         true
     }
 
-    /// A delayed validation cannot approve a replacement batch of the same source.
     fn finish_ios_validation(
         &mut self,
         request: u64,
@@ -322,8 +312,6 @@ impl Viewer {
             self.preserve_current_photo_preview(&path);
         }
         self.ios_access.refreshing = true;
-        // Retain only completed display state from the old authorized batch.
-        // Its provider guards have expired; fresh work belongs to the new list.
         self.media.clear_slot(0);
         self.media.clear_slot(1);
         self.tickets = [None, None];
@@ -361,7 +349,6 @@ impl Viewer {
             .filter(|waiting| waiting.retry(status, selection_changed))
             .and_then(|waiting| waiting.source);
         if requested.is_some() {
-            // A permission action initiated by the user still opens its target.
             self.ios_access.restore_library_after_refresh = false;
             return requested;
         }
@@ -404,8 +391,6 @@ impl Viewer {
         else {
             return false;
         };
-        // Global revoked access hides every PhotoKit source. A source-specific
-        // empty/error result must not discard a different currently owned batch.
         !status.readable()
             || (source
                 .and_then(crate::core::documents::source_identity)
@@ -505,12 +490,8 @@ impl Viewer {
         };
         let path = resolved.as_path();
         self.discard_mobile_seed();
-        // This entry point represents a requested open. Automatic refreshes
-        // use start_ios_source directly and preserve an already open library.
         self.ios_access.restore_library_after_refresh = false;
         self.clear_library_preview_for_source(path);
-        // With unchanged full authorization, a warm tap can show the retained
-        // batch immediately while its metadata is revalidated in the background.
         if (self.ios_access.resume_pending || self.ios_access.validation.is_some())
             && !mobile::access_import_busy()
             && mobile::photo_status() == PhotoStatus::Authorized
@@ -530,8 +511,6 @@ impl Viewer {
         let photo = crate::core::photo_library::is_ios(&id);
         self.ios_access.status = mobile::photo_status();
         let missing = crate::core::documents::source_record(path).is_none();
-        // The first explicit photo tap goes straight to PhotoKit's permission
-        // sheet. Only a previous denial or system restriction needs recovery UI.
         if (photo
             && matches!(
                 self.ios_access.status,
@@ -559,8 +538,6 @@ impl Viewer {
         crate::platform::mobile::cancel_photo_validation();
         self.ios_access.dialog = None;
         self.last_error.clear();
-        // Keep the originating screen until the asynchronous selection arrives.
-        // accept_mobile_selection() closes the library through reset_view().
         if !crate::platform::mobile::reopen(&path) {
             self.cancel_library_preview();
             self.ios_access.refreshing = false;
@@ -622,7 +599,6 @@ impl Viewer {
                 issue,
                 action_failed: false,
             });
-            // Unknown native errors retain their useful details below the recovery UI.
             self.last_error = if issue.is_none() {
                 crate::i18n::tr(error).into()
             } else {
@@ -728,8 +704,6 @@ impl Viewer {
                 {
                     return;
                 }
-                // No retained PhotoKit batch needs validation (for example at
-                // launch or while viewing a Files document).
                 if self
                     .mobile_selection
                     .as_ref()
@@ -742,8 +716,6 @@ impl Viewer {
                     mobile::cancel_photo_validation();
                 }
             } else {
-                // Limited -> Limited can remove permission for individual
-                // assets. Keep its existing invalidate-and-refetch behavior.
                 access_changed = true;
             }
         }
@@ -758,8 +730,6 @@ impl Viewer {
             self.ios_access.snapshot = None;
             let status = mobile::photo_status();
             let previous = self.ios_access.status;
-            // Invalidation may temporarily open the library and clear refresh
-            // state. Capture the user's destination before changing either.
             let keep_library = self.ios_refresh_keeps_library();
             let automatic_refresh = self.ios_access.refreshing;
             self.ios_access.refresh_pending = false;
@@ -807,8 +777,6 @@ impl Viewer {
             }
             self.ios_access.status = status;
             self.reload_library();
-            // The permission sheet itself also activates the scene. Let its
-            // existing worker finish; it already uses the newly granted access.
             if !mobile::access_import_busy() {
                 let invalidate = current.is_some()
                     && (access_changed
@@ -951,8 +919,6 @@ mod tests {
             }
             let keep_library = app.ios_refresh_keeps_library();
             assert_eq!(keep_library, home);
-            // These are the same invalidation and retry-policy methods used by
-            // poll_ios_access after a Limited resume or deferred access change.
             app.invalidate_ios_photos();
             assert!(app.pictures.is_empty() && app.mobile_selection.is_none());
             assert_eq!(
@@ -982,7 +948,6 @@ mod tests {
                 "full completion keeps the original destination"
             );
             assert!(!app.ios_access.refreshing);
-            // Revocation still clears capabilities/pixels and never reopens.
             app.invalidate_ios_photos();
             assert!(
                 app.ios_refresh_retry(Some(request), true, PhotoStatus::Denied, false, home)
@@ -1121,8 +1086,6 @@ mod tests {
         );
         assert!(app.listing.is_none());
 
-        // Foreground revalidation preserves the real owned files and decoded
-        // texture. Full access allows a warm tap before the result arrives.
         app.ios_access.resume_pending = true;
         assert!(app.prepare_ios_validation(11, 7));
         app.library.open = true;
@@ -1179,9 +1142,8 @@ mod tests {
         app.cancel_library_preview();
         app.library.open = true;
         app.hold_ios_photos_for_refresh();
-        // A background refresh must not navigate away from the recent list.
         assert!(app.library.open);
-        app.library.open = false; // accept_mobile_selection's reset_view.
+        app.library.open = false;
         app.remember_ios_selection(
             Some((Some(source.clone()), None, 7)),
             PhotoStatus::Authorized,
@@ -1209,7 +1171,6 @@ mod tests {
             PhotoStatus::Denied
         ));
 
-        // A saved explicit page still wins over the active source's position.
         assert!(app.reuse_ios_selection(&source.join("first.png"), PhotoStatus::Authorized, 7,));
         assert_eq!(app.focus_index, 0);
         for (path, status, revision) in [
@@ -1229,8 +1190,6 @@ mod tests {
             assert!(!app.reuse_ios_selection(&path, status, revision));
             assert!(app.library.open);
         }
-        // Matching limited access may be reused; a selection change increments
-        // the revision even when the enum remains Limited.
         app.remember_ios_selection(Some((Some(source.clone()), None, 9)), PhotoStatus::Limited);
         app.ios_access.resume_pending = true;
         assert!(!app.prepare_ios_validation(13, 9));
@@ -1238,15 +1197,12 @@ mod tests {
         app.ios_access.resume_pending = false;
         assert!(app.reuse_ios_selection(&source, PhotoStatus::Limited, 9));
         assert!(!app.reuse_ios_selection(&source, PhotoStatus::Limited, 10));
-        // Simulate an import spanning a content/permission change: completion
-        // retains request revision 9 instead of becoming fresh at revision 10.
         app.remember_ios_selection(
             Some((Some(source.clone()), None, 9)),
             PhotoStatus::Authorized,
         );
         assert!(!app.reuse_ios_selection(&source, PhotoStatus::Authorized, 10));
 
-        // A completion for a different source cannot bless the active batch.
         app.remember_ios_selection(
             Some((
                 Some(source.with_file_name("nabi-ios-screenshots")),

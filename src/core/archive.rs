@@ -1,9 +1,3 @@
-//! Zip and 7z archives opened as read-only folders.
-//!
-//! The images of an archive are extracted to a private temporary folder, so
-//! decoders, thumbnails and metadata keep reading ordinary files. Users and
-//! saved state name a page as `archive/inner/path`: recent items and bookmarks
-//! store that path, and opening it opens the archive at that page.
 use std::{
     collections::HashMap,
     fs,
@@ -19,15 +13,12 @@ const MAX_PAGE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_NAME_CHARS: usize = 120;
 const TEMP_PREFIX: &str = "nabi-archive-";
-/// Folders left behind by a crash are removed once they are this old.
 const STALE_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    /// The archive is encrypted and no password was given.
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     PasswordRequired,
-    /// The given password does not decrypt the archive.
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     WrongPassword,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -53,15 +44,12 @@ impl std::fmt::Display for Error {
     }
 }
 
-/// True for a path named like a supported archive, whether or not it exists.
 pub fn is_archive(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| EXTENSIONS.iter().any(|a| ext.eq_ignore_ascii_case(a)))
 }
 
-/// Splits a page inside an archive (`book.zip/ch1/001.jpg`) into the archive
-/// file and the page's path within it.
 pub fn split(path: &Path) -> Option<(PathBuf, PathBuf)> {
     path.ancestors()
         .skip(1)
@@ -72,25 +60,17 @@ pub fn split(path: &Path) -> Option<(PathBuf, PathBuf)> {
         })
 }
 
-/// One extracted image.
 #[derive(Debug)]
 pub struct Page {
-    /// Path inside the archive, as the user knows it.
     pub inner: PathBuf,
-    /// The extracted file the viewer reads.
     pub file: PathBuf,
-    /// Entry metadata captured while reading, never the extraction file's time.
     pub(crate) sort: crate::core::media::FileSortMetadata,
 }
 
-/// Extracted images, in natural order of their path inside the archive. The
-/// files are deleted when this is dropped.
 pub struct Extracted {
     dir: Option<tempfile::TempDir>,
-    /// Canonical folder whose pages are registered in `origins()`.
     registered: Option<PathBuf>,
     pub pages: Vec<Page>,
-    /// Images left out because of size or count limits.
     pub skipped: usize,
 }
 
@@ -114,7 +94,6 @@ impl Drop for Extracted {
         if fs::remove_dir_all(&path).is_ok() {
             return;
         }
-        // A decoder may still hold a file open; Windows refuses to delete it.
         let _ = std::thread::Builder::new()
             .name("archive-cleanup".into())
             .spawn(move || {
@@ -128,21 +107,16 @@ impl Drop for Extracted {
     }
 }
 
-/// Extracted pages by canonical file path: the archive and the path inside it.
-/// Caches key a page by this origin, so a new extraction folder still hits.
 fn origins() -> &'static Mutex<HashMap<PathBuf, (PathBuf, PathBuf)>> {
     static ORIGINS: OnceLock<Mutex<HashMap<PathBuf, (PathBuf, PathBuf)>>> = OnceLock::new();
     ORIGINS.get_or_init(Default::default)
 }
 
-/// The archive file and inner path of an extracted page, while it exists.
-/// `archive/inner` for an extracted page, as saved state names it.
 pub(crate) fn logical_page(file: &Path) -> Option<PathBuf> {
     let file = crate::core::paths::canonicalize(file).ok()?;
     page_origin(&file).map(|(archive, inner)| archive.join(inner))
 }
 
-/// Expects a canonical path, as cache keys use.
 pub(crate) fn page_origin(file: &Path) -> Option<(PathBuf, PathBuf)> {
     origins().lock().unwrap().get(file).cloned()
 }
@@ -171,7 +145,6 @@ fn registered(
     }
 }
 
-/// Extracts the archive's images into a new private folder.
 pub fn extract(
     archive: &Path,
     password: Option<&str>,
@@ -191,7 +164,6 @@ pub fn extract(
     Ok(registered(archive, dir, pages, skipped))
 }
 
-/// Extracts a single page, for a thumbnail of an archive that is not open.
 pub fn extract_page(archive: &Path, inner: &Path) -> Result<Extracted, Error> {
     let dir = tempfile::Builder::new()
         .prefix(TEMP_PREFIX)
@@ -207,7 +179,6 @@ pub fn extract_page(archive: &Path, inner: &Path) -> Result<Extracted, Error> {
     Ok(registered(archive, dir, pages, 0))
 }
 
-/// The first image in the archive, read from its file list without extracting.
 pub fn first_page(archive: &Path) -> Option<PathBuf> {
     #[cfg(all(target_os = "macos", not(test)))]
     let access = crate::platform::mac_access::resolve(archive).ok()?;
@@ -285,7 +256,6 @@ fn read_zip(
             images.push((index, inner, entry.encrypted(), entry.size()));
         }
     }
-    // Check protection before writing any image.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     if images.iter().any(|image| image.2) {
         return Err(Error::EncryptedUnsupported);
@@ -316,8 +286,6 @@ fn read_zip(
                 continue;
             }
         };
-        // ZIP DOS date/time has no timezone. Preserve its chronological key
-        // within this archive instead of inventing a UTC timestamp.
         let modified = entry
             .last_modified()
             .map(|time| (u128::from(time.datepart()) << 16) | u128::from(time.timepart()));
@@ -358,7 +326,6 @@ fn read_7z(
     let failed = |error: SevenError| match error {
         SevenError::PasswordRequired if password.is_none() => Error::PasswordRequired,
         SevenError::PasswordRequired | SevenError::MaybeBadPassword(_) => Error::WrongPassword,
-        // A wrong key decrypts to garbage, which fails checks or parsing.
         SevenError::FileOpen(..) | SevenError::Unsupported(_) => Error::Failed(error.to_string()),
         SevenError::UnsupportedCompressionMethod(_) => Error::Failed(error.to_string()),
         _ if password.is_some() => Error::WrongPassword,
@@ -402,7 +369,6 @@ fn read_7z(
         match writer.add(inner, entry.size, modified, data) {
             Ok(()) => Ok(EntryDecision::Continue),
             Err(Error::Failed(error)) => {
-                // The decoder's own error says whether the key was wrong.
                 Err(SevenError::Other(error.into()))
             }
             Err(error) => {
@@ -417,8 +383,6 @@ fn read_7z(
     result.map_err(&failed)
 }
 
-/// A safe relative path from an archive entry name, or None for names that
-/// leave the archive (`..`) or name nothing.
 fn inner_path(name: &str) -> Option<PathBuf> {
     let mut path = PathBuf::new();
     for part in name.split(['/', '\\']) {
@@ -432,7 +396,6 @@ fn inner_path(name: &str) -> Option<PathBuf> {
     (!path.as_os_str().is_empty()).then_some(path)
 }
 
-/// A file name every supported file system accepts, keeping the extension.
 fn safe_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -482,7 +445,6 @@ fn reserved_device(stem: &str) -> bool {
             && base.as_bytes()[3].is_ascii_digit())
 }
 
-/// Deletes extraction folders that an earlier crash left behind.
 fn remove_stale_folders() {
     let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
         return;
@@ -508,7 +470,6 @@ struct Writer<'a> {
     root: &'a Path,
     live: &'a dyn Fn() -> bool,
     pages: Vec<Page>,
-    /// Extraction folder for each folder inside the archive.
     folders: HashMap<PathBuf, PathBuf>,
     bytes: u64,
     skipped: usize,
@@ -532,7 +493,6 @@ impl<'a> Writer<'a> {
         self.pages.len() >= self.limit || self.bytes >= MAX_TOTAL_BYTES
     }
 
-    /// Copies one image. Size limits skip the image; read errors are returned.
     fn add(
         &mut self,
         inner: PathBuf,
@@ -594,7 +554,6 @@ impl<'a> Writer<'a> {
     }
 }
 
-/// Archives may hold names that only differ by case or by cleaned characters.
 fn create_unique(folder: &Path, name: &str) -> Result<(fs::File, PathBuf), Error> {
     let path = Path::new(name);
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();

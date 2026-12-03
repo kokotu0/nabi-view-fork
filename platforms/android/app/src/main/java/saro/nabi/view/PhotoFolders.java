@@ -1,4 +1,3 @@
-// API review 2026-11-15: https://developer.android.com/training/data-storage/shared/media
 package saro.nabi.view;
 
 import android.content.ContentResolver;
@@ -18,7 +17,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 
-/** MediaStore folders are photo collections, not filesystem or SAF grants. */
 final class PhotoFolders {
     static final String VOLUME = MediaStore.Images.Media.VOLUME_NAME;
     static final String PATH = MediaStore.Images.Media.RELATIVE_PATH;
@@ -73,19 +71,16 @@ final class PhotoFolders {
         });
         return result;
     }
-    /** Columns: _ID, DISPLAY_NAME, SIZE, DATE_MODIFIED (seconds). */
     static Cursor images(ContentResolver resolver, Folder folder) {
         return resolver.query(folder.collection(), new String[]{ID, NAME, MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.DATE_MODIFIED}, PATH + " = ?",
             new String[]{folder.path}, NAME + " ASC, " + ID + " ASC");
     }
-    /** Only metadata from the granted URI or Android's equivalent MediaStore URI.
-     * Never guess a folder from a display filename or parse opaque document IDs. */
     static Selection selected(Context context, Uri picked) {
         try {
             Uri media = null;
             try { media = "media".equals(picked.getAuthority()) ? picked : MediaStore.getMediaUri(context, picked); }
-            catch (Exception unsupportedProvider) { /* Downloads and third-party document providers. */ }
+            catch (Exception unsupportedProvider) {  }
             if (media == null) return sameLocalImage(context, picked);
             try (Cursor cursor = context.getContentResolver().query(media,
                     new String[]{ID, NAME, VOLUME, PATH, MediaStore.MediaColumns.MIME_TYPE}, null, null, null)) {
@@ -99,10 +94,6 @@ final class PhotoFolders {
             }
         } catch (Exception unavailable) { return null; }
     }
-    /** Some providers cannot map their document URI to MediaStore. A filename
-     * narrows the query but never establishes identity: require the same open
-     * regular-file device/inode through two independently authorized URIs.
-     * Pipes, cloud streams and different mount identities simply fall back. */
     private static Selection sameLocalImage(Context context, Uri picked) {
         ContentResolver resolver = context.getContentResolver();
         try {
@@ -131,11 +122,11 @@ final class PhotoFolders {
                             StructStat other = Os.fstat(file.getFileDescriptor());
                             if (stat.st_dev == other.st_dev && stat.st_ino == other.st_ino)
                                 return new Selection(folder, picked, id, name);
-                        } catch (Exception unavailable) { /* No access or file removed. */ }
+                        } catch (Exception unavailable) {  }
                     }
                 }
             }
-        } catch (Exception unavailable) { /* Keep the original single-document grant. */ }
+        } catch (Exception unavailable) {  }
         return null;
     }
     private PhotoFolders() {}

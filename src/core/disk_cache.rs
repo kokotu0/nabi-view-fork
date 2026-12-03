@@ -1,5 +1,3 @@
-//! Bounded, disposable image cache. All filesystem work belongs on a worker.
-//! Cache files never contain source paths and never replace user documents.
 use eframe::egui;
 use image::{ImageDecoder, ImageEncoder};
 use std::{
@@ -11,17 +9,12 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Display entries: a 24-byte header followed by a QOI image (lossless RGBA).
 const MAGIC: &[u8; 8] = b"NABIC002";
 const MAX_PIXELS: u64 = 6 * 1024 * 1024;
 const MAX_FILE: u64 = 32 * 1024 * 1024;
 const KEY_VERSION: &[u8] = b"display-rgba-v4-qoi";
-/// Re-list the directories after this many writes even when the running total
-/// stays under the limit, so other processes' writes cannot drift unnoticed.
 const RESCAN_WRITES: u32 = 64;
 
-/// Running size estimate per cache root, shared by every `Cache` value in this
-/// process. A missing root means unknown: the next write lists the directories.
 static USAGE: Mutex<Option<HashMap<PathBuf, Usage>>> = Mutex::new(None);
 
 #[derive(Clone, Copy)]
@@ -45,8 +38,6 @@ struct Stamp {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SourceIdentity {
     File(Stamp),
-    /// An extracted archive page: archive path and inner path, with the
-    /// archive's stamp. A new extraction folder keeps the same key.
     Archive {
         archive: PathBuf,
         inner: PathBuf,
@@ -56,7 +47,6 @@ enum SourceIdentity {
     Provider(crate::core::documents::ProviderIdentity),
 }
 
-/// Source identity captured before decoding, invalidated by edits and clear-all.
 pub(crate) struct Key {
     name: String,
     source: PathBuf,
@@ -65,7 +55,6 @@ pub(crate) struct Key {
 }
 
 impl Key {
-    /// Whether two keys name the same cache entry (for de-duplicating writes).
     pub(crate) fn same_entry(&self, other: &Key) -> bool {
         self.name == other.name && self.generation == other.generation
     }
@@ -88,7 +77,6 @@ pub(crate) struct Stats {
 }
 
 impl Cache {
-    /// `root` is the application's versioned cache directory, shared by windows.
     pub fn new(root: PathBuf, limit_bytes: u64) -> Self {
         Self {
             root,
@@ -101,14 +89,10 @@ impl Cache {
         &self.root
     }
 
-    /// Lock-free: entries are published by atomic rename and checked against
-    /// the clear generation, so readers never wait for writers or pruning.
     pub fn key(&self, source: &Path, max_side: u32) -> Option<Key> {
         self.make_key(source, max_side, KEY_VERSION)
     }
 
-    /// Provider-rendered small images must never satisfy a full display request,
-    /// even when both happen to ask for the same number of pixels.
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub fn provider_thumbnail_key(&self, source: &Path, max_side: u32) -> Option<Key> {
         self.make_key(source, max_side, b"provider-thumbnail-srgba-v1")
@@ -169,13 +153,10 @@ impl Cache {
         })
     }
 
-    /// Whether a current entry exists, without reading its pixels.
     pub fn contains(&self, key: &Key) -> bool {
         self.limit != 0 && self.current(key) && self.path(key).is_file()
     }
 
-    /// Corrupt, stale and unsupported entries are ordinary misses. Lock-free:
-    /// a concurrent clear is caught by the generation check after reading.
     pub fn load(&self, key: &Key) -> Option<CachedImage> {
         if self.limit == 0 || !self.current(key) {
             return None;
@@ -183,8 +164,6 @@ impl Cache {
         let path = self.path(key);
         match read_image(&path) {
             Ok(image) => {
-                // Clear-all, permission or content revision may change while
-                // decoding the entry.
                 if !self.current(key) {
                     return None;
                 }
@@ -196,8 +175,6 @@ impl Cache {
                     error.kind(),
                     io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
                 ) {
-                    // Entries are published by atomic rename, so this is
-                    // truly corrupt rather than a write in progress.
                     let _ = fs::remove_file(path);
                 }
                 None
@@ -222,7 +199,6 @@ impl Cache {
         {
             return Ok(());
         }
-        // Encode outside the cross-process lock; another window may be reading.
         let mut rgba = Vec::with_capacity(pixels * 4);
         for pixel in &image.pixels {
             rgba.extend(pixel.to_srgba_unmultiplied());
@@ -267,20 +243,15 @@ impl Cache {
             && source_identity(&key.source).as_ref() == Some(&key.identity)
     }
 
-    /// Capture before thumbnail decoding, so clear-all also invalidates work
-    /// that is still preparing its pixels outside the cross-process lock.
     pub fn thumbnail_generation(&self) -> io::Result<u64> {
         let _lock = self.lock()?;
         Ok(self.generation())
     }
 
-    /// Lock-free generation for decoders; `store_thumbnail` re-checks it
-    /// under the lock, so a clear during decoding still discards the result.
     pub fn current_generation(&self) -> u64 {
         self.generation()
     }
 
-    /// The library thumbnail store, shared by the viewer's strip.
     pub fn thumbnail_dir(&self) -> PathBuf {
         self.root.join("thumbnails")
     }
@@ -289,8 +260,6 @@ impl Cache {
         self.limit
     }
 
-    /// This process's running size estimate; None until a write or a prune
-    /// has listed the directories.
     pub fn estimated_bytes(&self) -> Option<u64> {
         USAGE
             .lock()
@@ -300,8 +269,6 @@ impl Cache {
             .map(|usage| usage.bytes)
     }
 
-    /// Publish a thumbnail only while its generation and current policy allow
-    /// it. Returning false leaves the decoded pixels usable without a cache key.
     pub fn store_thumbnail(
         &self,
         generation: u64,
@@ -328,7 +295,6 @@ impl Cache {
         Ok(true)
     }
 
-    /// Includes display images and the migrated library thumbnail cache.
     pub fn stats(&self) -> io::Result<Stats> {
         let _lock = self.lock()?;
         Ok(self
@@ -390,8 +356,6 @@ impl Cache {
         Ok(file)
     }
 
-    /// Updates the running size after a write (lock held). The directories
-    /// are listed only when the estimate is unknown, over the limit, or stale.
     fn after_write_locked(&self, added: u64, replaced: u64) -> io::Result<()> {
         let needs_scan = {
             let mut usage = USAGE.lock().unwrap();
@@ -528,8 +492,6 @@ fn read_image(path: &Path) -> io::Result<CachedImage> {
     if length > MAX_FILE {
         return Err(invalid());
     }
-    // One read: the QOI decoder issues many small reads, which a buffered
-    // file serves far more slowly than a slice.
     let mut bytes = Vec::with_capacity(length as usize);
     file.read_to_end(&mut bytes)?;
     let mut input = io::Cursor::new(bytes);
@@ -601,8 +563,6 @@ mod tests {
             ))
             .unwrap();
         });
-        // Release before joining even on failure, so a blocking regression
-        // reports an assertion instead of stranding the test's reader thread.
         let result = receive.recv_timeout(Duration::from_secs(1));
         drop(held);
         reader.join().unwrap();
@@ -705,7 +665,6 @@ mod tests {
             .store(&probe.key(&source, 1).unwrap(), &image, [64, 64])
             .unwrap();
         let entry = probe.stats().unwrap().bytes;
-        // Room for three entries: older ones are evicted as new ones arrive.
         let cache = Cache::new(root.path().join("cache"), entry * 3 + entry / 2);
         for index in 0..10 {
             let source = root.path().join(format!("{index}.png"));
@@ -721,7 +680,6 @@ mod tests {
             );
         }
         assert_eq!(cache.stats().unwrap().files, 3);
-        // Clear-all resets the running total as well as the files.
         cache.clear().unwrap();
         let source = root.path().join("after.png");
         fs::write(&source, b"after").unwrap();

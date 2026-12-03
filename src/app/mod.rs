@@ -17,7 +17,6 @@ pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../../platforms/windows/n
 #[cfg(not(target_os = "windows"))]
 pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icons/png/nabi-icon-256.png");
 
-/// Touch UI for native phones/tablets or the resizable desktop mobile preview.
 pub(crate) fn is_mobile() -> bool {
     crate::core::NATIVE_MOBILE || mobile_ui::preview_enabled()
 }
@@ -72,8 +71,6 @@ pub(crate) enum OpenRequest {
     New(Option<PathBuf>),
 }
 
-// Each root window owns one process, so closing it never closes a sibling.
-// Launch Services must be asked explicitly for a fresh instance on macOS.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) fn launch_viewer(path: Option<&Path>) -> Result<(), String> {
     use std::process::Command;
@@ -139,8 +136,6 @@ pub fn run_desktop() -> eframe::Result {
             )
             .with_app_id("saro.nabi.view")
             .with_decorations(preview)
-            // macOS shadows are independent of decorations and also persist
-            // when our fullscreen bridge expands the existing window.
             .with_has_shadow(preview)
             .with_inner_size(window_size)
             .with_min_inner_size(if preview {
@@ -161,9 +156,6 @@ pub fn run_desktop() -> eframe::Result {
             #[cfg(target_os = "windows")]
             if !preview && let Some(window) = cc.winit_window() {
                 use winit::platform::windows::WindowExtWindows as _;
-                // egui-winit enables this for undecorated windows. Winit reserves
-                // a 1px top edge for it, including after a fullscreen toggle.
-                // The root window is still hidden until the first painted frame.
                 window.set_undecorated_shadow(false);
             }
             #[cfg(target_os = "macos")]
@@ -201,9 +193,6 @@ fn mobile_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_decorations(false),
         renderer: eframe::Renderer::Wgpu,
-        // An always-HDR window also changes the compositor's treatment of the
-        // start screen and SDR photos. Keep mobile display brightness under the
-        // OS's normal SDR policy; HDR sources use the existing tone-mapped copy.
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             prefer_hdr: false,
             #[cfg(all(target_os = "ios", target_env = "sim"))]
@@ -212,8 +201,6 @@ fn mobile_options() -> eframe::NativeOptions {
                 let device_descriptor = std::sync::Arc::clone(&setup.device_descriptor);
                 setup.device_descriptor = std::sync::Arc::new(move |adapter| {
                     let mut descriptor = device_descriptor(adapter);
-                    // Simulator exposes 15 varying slots, below wgpu's default 16.
-                    // The egui shader uses only two; real-device limits stay unchanged.
                     descriptor.required_limits.max_inter_stage_shader_variables = descriptor
                         .required_limits
                         .max_inter_stage_shader_variables

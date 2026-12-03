@@ -1,8 +1,3 @@
-// PhotoKit's small, local, current-version preview path is independent of the
-// original-resource loader and of the app's color-managed display decoder.
-// API review (2026-11-16):
-// https://developer.apple.com/documentation/photos/phimagemanager
-// https://developer.apple.com/documentation/photos/phimagerequestoptionsversion/current
 #import <Photos/Photos.h>
 #import <UIKit/UIKit.h>
 #import "photo_thumbnails.h"
@@ -12,8 +7,6 @@ extern bool nabi_photos_is_collection(NSString *identifier);
 #include <math.h>
 #include <string.h>
 
-// The callback owns this object, including after the synchronous C call ends.
-// No callback captures rgba, width/height, live, or the caller's context.
 @interface NabiPhotoThumbnailReply : NSObject {
 @public
     NSLock *lock;
@@ -46,8 +39,6 @@ static BOOL nabi_thumbnail_readable(void) {
     return status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited;
 }
 
-// Match the same FullSizePhoto-before-Photo selection and exact snapshot name
-// used by photo_snapshot.m and photos.m, including any edited resource change.
 static PHAsset *nabi_thumbnail_asset(NSString *token, NSString *name, int type,
                                     double modified, int *failure) {
     if (!nabi_thumbnail_readable()) { *failure = NABI_PHOTO_THUMBNAIL_UNAVAILABLE; return nil; }
@@ -74,9 +65,6 @@ static BOOL nabi_thumbnail_rgba(UIImage *image, uint32_t edge, uint8_t *rgba,
     CGImageRef cg = image.CGImage;
     if (!cg) return NO;
     size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
-    // Photos may serve a slightly larger cached representation. Accept only a
-    // still-small input (at most 512² pixels) and always bound our output by
-    // edge. Never render an unexpectedly full-size UIImage into a second bitmap.
     if (!w || !h || w > 512 || h > 512) return NO;
     switch (image.imageOrientation) {
         case UIImageOrientationLeft: case UIImageOrientationRight:
@@ -95,8 +83,6 @@ static BOOL nabi_thumbnail_rgba(UIImage *image, uint32_t edge, uint8_t *rgba,
         kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(color);
     if (!bitmap) return NO;
-    // UIKit drawing applies UIImage.imageOrientation. The flipped CGContext
-    // makes the first byte row the top of the upright output.
     CGContextTranslateCTM(bitmap, 0, h);
     CGContextScaleCTM(bitmap, 1, -1);
     CGContextSetInterpolationQuality(bitmap, kCGInterpolationHigh);
@@ -127,7 +113,7 @@ static int nabi_thumbnail_request(NSString *token, NSString *name, int resourceT
     if (!live()) return NABI_PHOTO_THUMBNAIL_CANCELLED;
     if (NSProcessInfo.processInfo.systemUptime >= deadline) return NABI_PHOTO_THUMBNAIL_TIMEOUT;
     PHImageRequestOptions *options = [PHImageRequestOptions new];
-    options.synchronous = NO; // Native async request keeps cancellation possible.
+    options.synchronous = NO;
     options.networkAccessAllowed = NO;
     options.version = PHImageRequestOptionsVersionCurrent;
     options.deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat;
@@ -140,8 +126,6 @@ static int nabi_thumbnail_request(NSString *token, NSString *name, int resourceT
             @autoreleasepool {
                 [reply->lock lock];
                 if (reply->active && !reply->completed) {
-                    // HighQualityFormat delivers once. A degraded/cloud/error
-                    // result is a miss, never a reason to fetch an original.
                     BOOL usable = result && ![info[PHImageCancelledKey] boolValue]
                         && !info[PHImageErrorKey] && ![info[PHImageResultIsDegradedKey] boolValue];
                     reply->image = usable ? result : nil;
@@ -167,16 +151,12 @@ static int nabi_thumbnail_request(NSString *token, NSString *name, int resourceT
     reply->active = NO;
     reply->image = nil;
     [reply->lock unlock];
-    // Also cancel on completion: an unexpected subsequent callback is harmless
-    // and cannot retain caller storage or start further app-side conversion.
     if (request != PHInvalidImageRequestID) [manager cancelImageRequest:request];
     if (!image) return result;
     uint32_t w = 0, h = 0;
     if (!nabi_thumbnail_rgba(image, edge, rgba, &w, &h)) return NABI_PHOTO_THUMBNAIL_UNAVAILABLE;
     if (!live()) return NABI_PHOTO_THUMBNAIL_CANCELLED;
     if (NSProcessInfo.processInfo.systemUptime >= deadline) return NABI_PHOTO_THUMBNAIL_TIMEOUT;
-    // Refetch after rendering to catch deletion, permission revocation or edits
-    // while PhotoKit was producing the result; the original PHAsset is a snapshot.
     if (!nabi_thumbnail_asset(token, name, resourceType, modified, &failure)) return failure;
     if (!live()) return NABI_PHOTO_THUMBNAIL_CANCELLED;
     if (NSProcessInfo.processInfo.systemUptime >= deadline) return NABI_PHOTO_THUMBNAIL_TIMEOUT;
@@ -214,8 +194,6 @@ int nabi_photo_thumbnail(const char *asset_token, const char *resource_name,
     }
 }
 
-// The cover belongs to the collection, independently of any saved page or
-// imported batch. Use the same bounded fetch, resource and file type as Open.
 int nabi_photo_collection_thumbnail(const char *source, uint32_t edge, uint8_t *rgba,
                                     size_t capacity, uint32_t *width, uint32_t *height,
                                     bool (*supported)(const char *)) {
@@ -228,7 +206,7 @@ int nabi_photo_collection_thumbnail(const char *source, uint32_t edge, uint8_t *
     @autoreleasepool {
         NSString *identifier = [NSString stringWithUTF8String:source];
         if (!identifier.length || !nabi_photos_is_collection(identifier)) return NABI_PHOTO_THUMBNAIL_INVALID;
-        int status = nabi_mobile_photo_status(); // Registers the change observer, never requests permission.
+        int status = nabi_mobile_photo_status();
         if (status != 3 && status != 4) return NABI_PHOTO_THUMBNAIL_UNAVAILABLE;
         uint64_t revision = nabi_photo_snapshot_revision();
         NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 2.;
@@ -236,7 +214,6 @@ int nabi_photo_collection_thumbnail(const char *source, uint32_t edge, uint8_t *
             return nabi_photo_snapshot_revision() == revision && nabi_mobile_photo_status() == status;
         };
         NSLock *gate = nabi_thumbnail_gate();
-        // A thumbnail-strip request from the preceding screen may still be finishing.
         if (![gate lockBeforeDate:[NSDate dateWithTimeIntervalSinceNow:0.5]]) return NABI_PHOTO_THUMBNAIL_BUSY;
         @try {
             PHFetchResult<PHAsset *> *assets = nabi_photo_assets(identifier);
@@ -251,7 +228,6 @@ int nabi_photo_collection_thumbnail(const char *source, uint32_t edge, uint8_t *
                     int result = nabi_thumbnail_request(entry[@"token"], name, [entry[@"resource"] intValue],
                         [entry[@"contentModified"] doubleValue], edge, rgba, width, height, current, deadline);
                     if (result != NABI_PHOTO_THUMBNAIL_UNAVAILABLE) return result;
-                    // An asset whose thumbnail is only in iCloud can be skipped locally.
                 }
             }
             return NABI_PHOTO_THUMBNAIL_UNAVAILABLE;

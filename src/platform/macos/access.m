@@ -6,8 +6,6 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-// This registry belongs to app state, never portable settings or image caches.
-// One lock covers each read/merge/atomic-write across independent viewer windows.
 @class NabiReadLease;
 static NSString *registryPath;
 static NSString *leaseDirectory;
@@ -135,18 +133,16 @@ static void cleanupGrantLocks(NSDictionary *entries) {
 }
 static void trimRegistry(NSMutableDictionary *entries, NSString *selected) {
     if (registryFits(entries)) return;
-    nabi_access_references_refresh(); // One bounded SQLite read per trim, not per row.
+    nabi_access_references_refresh();
     NSArray *oldest = [entries.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
         return [entries[a][@"used"] compare:entries[b][@"used"]];
     }];
     for (NSString *key in oldest) {
         if ([key isEqualToString:selected]) continue;
         NSDictionary *record = entries[key];
-        // Only raw, read-only SQLite is consulted by this Rust callback. It
-        // never calls back into the registry; failure conservatively retains.
         if (nabi_access_referenced(key.fileSystemRepresentation, [record[@"resolved"] fileSystemRepresentation])) continue;
         int active = lockGrant(record, LOCK_EX);
-        if (active < 0) continue; // An active viewer/worker in any process owns it.
+        if (active < 0) continue;
         [entries removeObjectForKey:key];
         flock(active, LOCK_UN); close(active);
         if (registryFits(entries)) break;
@@ -162,8 +158,6 @@ static BOOL saveRegistry(NSDictionary *entries, char **error) {
     return YES;
 }
 static NSData *bookmark(NSURL *url) {
-    // Unsandboxed builds need file identity only, never a transferable ephemeral
-    // sandbox grant. Store builds persist the narrow, app-scoped read permission.
     NSURLBookmarkCreationOptions options = sandboxed()
         ? NSURLBookmarkCreationWithSecurityScope | NSURLBookmarkCreationSecurityScopeAllowOnlyReadAccess
         : NSURLBookmarkCreationWithoutImplicitSecurityScope;
@@ -231,8 +225,6 @@ void nabi_access_capture_url(NSURL *url) {
 int nabi_access_remember(const char *path, char **error) {
     @autoreleasepool { @synchronized(NabiReadLease.class) { return rememberURL(fileURL(path), error) ? 0 : 1; }}
 }
-// Keep the original Powerbox NSURL until its read bookmark has been created;
-// reducing it to a plain path first can discard URL-specific scope information.
 int nabi_access_select(const char *initial, const char *extensions, bool folder,
                        char ***paths, void ***leases, size_t *count, char **error) {
     @autoreleasepool {
@@ -266,8 +258,6 @@ int nabi_access_select(const char *initial, const char *extensions, bool folder,
             NabiReadLease *lease = [NabiReadLease new]; lease.url = url;
             lease.started = [url startAccessingSecurityScopedResource];
             @synchronized(NabiReadLease.class) {
-                // A persistence failure is reported, but does not discard a
-                // user's readable selection from the current session.
                 char *warning = NULL;
                 rememberURL(url, &warning);
                 if (warning) { if (error && !*error) *error = warning; else free(warning); }
@@ -337,8 +327,6 @@ int nabi_access_resolve(const char *path, bool libraryCheck, char **resolved, vo
             NSError *cause = nil;
             url = [NSURL URLByResolvingBookmarkData:entries[selected][@"bookmark"] options:options relativeToURL:nil bookmarkDataIsStale:&stale error:&cause];
             if (libraryCheck && !url && missingFileError(cause)) {
-                // The bookmark root itself may have been deleted or its volume
-                // detached. Rust checks both the last resolved path and volume.
                 NSString *suffix = [wanted substringFromIndex:matched.length];
                 NSString *last = [entries[selected][@"resolved"] stringByAppendingString:suffix];
                 *resolved = strdup(last.fileSystemRepresentation);
@@ -364,7 +352,7 @@ int nabi_access_resolve(const char *path, bool libraryCheck, char **resolved, vo
                     NSMutableDictionary *record = [entries[selected] mutableCopy];
                     record[@"bookmark"] = data; record[@"resolved"] = currentPath(url);
                     entries[selected] = record;
-                    saveRegistry(entries, NULL); // A read grant remains usable if its refreshed storage cannot be written.
+                    saveRegistry(entries, NULL);
                 }
             }
             double now = [NSDate timeIntervalSinceReferenceDate];
@@ -380,7 +368,6 @@ int nabi_access_resolve(const char *path, bool libraryCheck, char **resolved, vo
         return *resolved ? 0 : 1;
     }}
 }
-// Explicit UI recovery. A cancellation returns no selection and changes no grant.
 int nabi_access_pick(const char *previous, bool folder, char **selected, char **error) {
     @autoreleasepool {
         if (![NSThread isMainThread] || !selected) return 1;
@@ -411,7 +398,6 @@ int nabi_access_pick(const char *previous, bool folder, char **selected, char **
         @synchronized(NabiReadLease.class) {
             if (!rememberURL(url, error)) return 1;
             if (key) {
-                // Keep the old library identity as an alias to the chosen root.
                 int lock = lockRegistry(error); if (lock < 0) return 1;
                 NSMutableDictionary *entries = loadRegistry(error);
                 NSDictionary *replacement = entries[url.path.stringByStandardizingPath];
@@ -426,8 +412,6 @@ int nabi_access_pick(const char *previous, bool folder, char **selected, char **
         return *selected ? 0 : 1;
     }
 }
-// Read bookmarks never silently become persistent write grants. A user-initiated
-// move/trash can explicitly select its parent folder for a temporary write scope.
 int nabi_access_write(const char *path, void **handle, char **error) {
     @autoreleasepool {
         if (!handle || !path || ![NSThread isMainThread]) return 1;

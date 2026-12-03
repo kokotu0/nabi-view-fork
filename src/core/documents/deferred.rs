@@ -1,5 +1,3 @@
-//! On-demand native documents. Registry locks never span provider I/O, and
-//! readers of one page share an atomic copy rather than observing partial data.
 use super::*;
 use std::{
     sync::{
@@ -12,16 +10,12 @@ use std::{
 pub(super) type Loader =
     Arc<dyn Fn(&mut File, u64, &dyn Fn() -> bool) -> Result<(), String> + Send + Sync>;
 
-/// A provider-issued identity for one currently accessible resource. The opaque
-/// identifier is hashed for disk keys and never persisted verbatim. Provider
-/// policy and OS access checks live in the issuing platform adapter.
 pub(crate) struct ProviderCache {
     identity: Option<ProviderIdentity>,
     valid: Arc<dyn Fn() -> bool + Send + Sync>,
     thumbnail: Option<ThumbnailLoader>,
 }
 
-/// Optional provider-owned small image; it is never a full-size display frame.
 pub(crate) type ThumbnailLoader =
     Arc<dyn Fn(u32, &dyn Fn() -> bool) -> Result<eframe::egui::ColorImage, String> + Send + Sync>;
 
@@ -51,8 +45,6 @@ impl ProviderCache {
         })
     }
 
-    /// A currently authorized provider may have no stable change stamp. Keep
-    /// its access/thumbnail policy without inventing a persistent cache key.
     pub(crate) fn without_identity(valid: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
         Self {
             identity: None,
@@ -135,14 +127,11 @@ pub(super) fn unregister(directory: &Path) {
         .retain(|path, _| !path.starts_with(directory));
 }
 
-/// True for the entire owned batch lifetime, including after its copy is ready.
 #[cfg(test)]
 pub(crate) fn is_deferred(path: &Path) -> bool {
     entries().lock().unwrap().contains_key(path)
 }
 
-/// Allows an asynchronous consumer to keep a source alive while preparing an
-/// independent share copy, even after the user opens a different folder.
 pub(crate) fn retain_deferred(path: &Path) -> Option<DeferredFile> {
     entries()
         .lock()
@@ -152,14 +141,10 @@ pub(crate) fn retain_deferred(path: &Path) -> Option<DeferredFile> {
         .map(DeferredFile)
 }
 
-/// Stable provider metadata for directory watching/cache identities. A copy
-/// becoming ready is not a change to the source image and must not cancel it.
 pub(crate) fn deferred_stamp(path: &Path) -> Option<(u64, Option<SystemTime>)> {
     entries().lock().unwrap().get(path).map(|entry| entry.stamp)
 }
 
-/// Exact copied size for sorting, separate from the frozen watch/cache stamp.
-/// A zero sentinel means no successful copy yet; empty copies are rejected.
 pub(crate) fn deferred_size(path: &Path) -> Option<u64> {
     entries()
         .lock()
@@ -169,8 +154,6 @@ pub(crate) fn deferred_size(path: &Path) -> Option<u64> {
         .filter(|&bytes| bytes != 0)
 }
 
-/// None means no stable provider cache identity (including ordinary files).
-/// Err means a revoked capability and forbids a local-path cache fallback.
 pub(crate) fn provider_cache_identity(path: &Path) -> Result<Option<ProviderIdentity>, ()> {
     let entry = entries().lock().unwrap().get(path).cloned();
     let Some(entry) = entry else { return Ok(None) };
@@ -189,8 +172,6 @@ pub(crate) fn has_provider_thumbnail(path: &Path) -> bool {
     })
 }
 
-/// Speculative strip warming may use local files or a provider's small-image
-/// API, but must not copy another unknown-size original just for a thumbnail.
 pub(crate) fn can_warm_thumbnail(path: &Path) -> bool {
     let entry = entries().lock().unwrap().get(path).cloned();
     entry.is_none_or(|entry| {
@@ -202,8 +183,6 @@ pub(crate) fn can_warm_thumbnail(path: &Path) -> bool {
     })
 }
 
-/// No original-file fallback: failure must not turn speculative thumbnails
-/// into large provider copies. Permission and cancellation bracket the call.
 pub(crate) fn provider_thumbnail(
     path: &Path,
     max_side: u32,
@@ -241,14 +220,11 @@ pub(crate) fn provider_thumbnail(
 pub(crate) fn retire_deleted_copy(path: &Path) {
     let entry = entries().lock().unwrap().remove(path);
     if let Some(entry) = entry {
-        // Any in-flight writer must finish before unlink. A retained reader can
-        // no longer start another copy after the native original is deleted.
         *entry.loaded.lock().unwrap() = true;
     }
     let _ = std::fs::remove_file(path);
 }
 
-/// Materializes only registered private placeholders; ordinary files are a no-op.
 pub(crate) fn materialize(path: &Path, live: &dyn Fn() -> bool) -> Result<(), String> {
     let entry = entries().lock().unwrap().get(path).cloned();
     let Some(entry) = entry else {
@@ -264,8 +240,6 @@ fn materialize_entry(path: &Path, entry: &Entry, live: &dyn Fn() -> bool) -> Res
             .as_ref()
             .is_none_or(|cache| (cache.valid)())
     };
-    // Cancel while a different worker copies this page. Keep the directory
-    // alive even if a newer folder replaces the owning ImportBatch meanwhile.
     let mut loaded = loop {
         if !live() || !permitted() {
             return Err("Cancelled".into());
@@ -289,8 +263,6 @@ fn materialize_entry(path: &Path, entry: &Entry, live: &dyn Fn() -> bool) -> Res
         } else {
             entry.stamp.0.min(FILE_LIMIT)
         };
-        // A different copy may be holding its worst-case reservation. Wait
-        // for its unused allowance, rather than reporting a false total limit.
         if remaining.in_flight > 0 && remaining.remaining < requested {
             drop(remaining);
             std::thread::sleep(Duration::from_millis(5));

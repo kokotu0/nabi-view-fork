@@ -126,7 +126,6 @@ def index_display_names(stage, development):
         config = work / "priconfig.xml"
         subprocess.run([makepri, "createconfig", "/cf", config, "/dq", "en-US"], check=True)
         tree = ET.parse(config)
-        # Ship all languages in the one MSIX produced by this script.
         for parent in tree.iter():
             for packaging in parent.findall("packaging"):
                 parent.remove(packaging)
@@ -161,8 +160,6 @@ def validate_binary(binary, arch):
         machine = struct.unpack("<H", stream.read(2))[0]
     if machine != {"x64": 0x8664, "arm64": 0xaa64}[arch]:
         raise ValueError(f"Executable architecture does not match {arch}")
-    # The wrapper builds with crt-static. Refuse a binary requiring a VC runtime
-    # that is not included in this self-contained package.
     data = binary.read_bytes().lower()
     if re.search(rb"(?:vcruntime|msvcp|msvcr)\d+[^\x00/\\]*\.dll\x00", data):
         raise ValueError("Dynamic Visual C++ runtime detected; rebuild with -C target-feature=+crt-static")
@@ -193,7 +190,6 @@ def main():
     makeappx = sdk_tool("makeappx.exe")
     output = target / "msix" / ("development" if args.development else "store")
     output.mkdir(parents=True, exist_ok=True)
-    # Retain each build's staging tree for inspection, signing and local registration.
     stage = Path(tempfile.mkdtemp(prefix="package-", dir=output))
     shutil.copy2(binary, stage / "nabi-view.exe")
     (stage / "previews").mkdir()
@@ -209,7 +205,6 @@ def main():
     manifest(identity, version, args.arch).write(stage / "AppxManifest.xml", encoding="utf-8", xml_declaration=True)
     index_display_names(stage, args.development)
     destination = output / f"{identity['name']}_{version}_{args.arch}.msix"
-    # Pack into a new location so a failed SDK validation preserves the last good output.
     packed = stage.with_suffix(".msix")
     subprocess.run([str(makeappx), "pack", "/d", str(stage), "/p", str(packed), "/o"], check=True)
     packed.replace(destination)

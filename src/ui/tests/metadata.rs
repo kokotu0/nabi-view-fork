@@ -83,7 +83,6 @@ fn metadata_click_copies_one_value_flashes_blue_and_shows_korean_toast() {
         (prompt_rect.left() - summary_left).abs() < 2.,
         "Plain metadata must align with the summary without a tree-marker gutter: {prompt_rect:?}, {summary_left}"
     );
-    // Clicking the field's heading also copies its full value, without the key.
     click_metadata_without_window_drag(&mut window, prompt_rect.min + egui::vec2(8., 8.));
     assert_eq!(window.clipboard_writes, std::slice::from_ref(value));
     let text = window.draw(None).0;
@@ -113,7 +112,6 @@ fn metadata_click_copies_one_value_flashes_blue_and_shows_korean_toast() {
     window.draw(None);
     assert_eq!(prompt_color(&window), Color32::WHITE);
 
-    // Summary parts have independent hit targets and copy only that part.
     let extension_position = window.label_position("PNG");
     click_metadata_without_window_drag(&mut window, extension_position);
     assert_eq!(window.clipboard_writes, [value.clone(), "PNG".into()]);
@@ -170,8 +168,6 @@ fn avif_metadata_summary_includes_resolution_frames_and_both_size_forms() {
     window.screen_size = egui::vec2(560., 420.);
     window.draw(None);
     let canvas = window.photo_rects().0;
-    // At the smallest supported window size, each summary value must remain
-    // wholly visible and independently clickable rather than being clipped.
     for needle in ["AVIF", "498 × 286", size.as_str()] {
         let shape = window
             .paint
@@ -237,7 +233,6 @@ fn tab_preserves_existing_widget_focus_through_repeats_and_shift() {
     window.wait_for("314159");
     assert!(send_tab(&mut window, true, true, egui::Modifiers::NONE).contains("314159"));
     assert!(send_tab(&mut window, false, false, egui::Modifiers::NONE).contains("314159"));
-    // A fresh Tab press (separate physical cycle) still closes the overlay.
     assert!(!send_tab(&mut window, true, false, egui::Modifiers::NONE).contains("314159"));
     send_tab(&mut window, false, false, egui::Modifiers::NONE);
     send_tab(&mut window, true, false, egui::Modifiers::SHIFT);
@@ -436,7 +431,6 @@ fn metadata_width_is_limited_to_each_half_and_follows_spread_reading_direction()
     assert_column(&window, "CLIPTextEncode", false);
     assert_column(&window, "314159", true);
 
-    // Returning to single mode keeps the focused first file and removes its mate.
     window.draw(Some(Key::P));
     window.wait_for("314159");
     assert_column(&window, "314159", false);
@@ -481,7 +475,6 @@ fn spread_metadata_copies_each_pages_value_without_dragging_the_window() {
             .expect("Each page's prompt must be visible before copying");
         assert_eq!(bounds.left() >= window.screen_size.x * 0.5, right);
         click_metadata_without_window_drag(&mut window, bounds.min + egui::vec2(8., 8.));
-        // Structured metadata now copies the clicked leaf, not its whole document.
         expected.push(if right {
             needle.to_owned()
         } else {
@@ -585,7 +578,6 @@ fn metadata_filter_shows_matching_keys_or_values_and_types_over_shortcuts() {
     click_metadata_without_window_drag(&mut window, field.rect.center());
     assert!(window.ctx.memory(|m| m.has_focus(filter_id)));
 
-    // `I` and arrows are text editing keys here, not viewer shortcuts.
     let none = egui::Modifiers::NONE;
     window.draw_events(
         vec![
@@ -621,7 +613,6 @@ fn metadata_filter_shows_matching_keys_or_values_and_types_over_shortcuts() {
         !highlights.is_empty() && highlights.iter().all(|rect| rect.width() < 120.),
         "Only the matched words are highlighted: {highlights:?}"
     );
-    // The field spans the panel width and has no border, even while focused.
     let field = window.ctx.read_response(filter_id).unwrap();
     assert!(field.rect.width() > 300., "{:?}", field.rect);
     assert!(window.paint.iter().all(|shape| match &shape.shape {
@@ -629,7 +620,6 @@ fn metadata_filter_shows_matching_keys_or_values_and_types_over_shortcuts() {
         _ => true,
     }));
 
-    // Enter releases focus; the filter then follows navigation.
     window.draw(Some(Key::Enter));
     assert!(!window.ctx.memory(|m| m.has_focus(filter_id)));
     window.draw(Some(Key::ArrowLeft));
@@ -638,7 +628,6 @@ fn metadata_filter_shows_matching_keys_or_values_and_types_over_shortcuts() {
     window.wait_for(text_row);
     assert!(!window.draw(None).0.contains(class_row));
 
-    // Escape clears a filter first, keeping focus, then releases focus.
     let field = window.ctx.read_response(filter_id).unwrap();
     click_metadata_without_window_drag(&mut window, field.rect.center());
     let escape = |window: &mut TestWindow| {
@@ -661,7 +650,6 @@ fn metadata_filter_shows_matching_keys_or_values_and_types_over_shortcuts() {
         "Metadata stays open"
     );
 
-    // Closing the inspector starts the next one with an empty filter.
     window.draw_events(
         vec![
             key_event(Key::I, true, false, none),
@@ -695,4 +683,104 @@ fn metadata_font_setting_reaches_the_rendered_inspector() {
             _ => false,
         }
     }));
+}
+
+#[test]
+fn workflow_chrome_follows_the_image_and_failed_extraction_only_shows_a_toast() {
+    let fixtures = tempfile::tempdir().unwrap();
+    for (name, workflow) in [
+        (
+            "1.png",
+            Some(r#"{"version":0.4,"nodes":[{"id":1,"type":"KSampler"}],"links":[]}"#),
+        ),
+        ("2.png", Some("{")),
+        ("3.png", None),
+    ] {
+        let file = std::fs::File::create(fixtures.path().join(name)).unwrap();
+        let mut encoder = png::Encoder::new(file, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        if let Some(json) = workflow {
+            encoder
+                .add_text_chunk("workflow".into(), json.into())
+                .unwrap();
+        }
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[128; 3])
+            .unwrap();
+    }
+    let mut window = TestWindow::open(Some(fixtures.path().join("1.png")));
+    window.reveal_controls();
+    let workflow_id = egui::Id::unique(("titlebar", "ai-workflow"));
+    let wait_for_workflow_button = |window: &mut TestWindow| {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            window.draw(None);
+            if let Some(button) = window.ctx.read_response(workflow_id) {
+                return button.rect;
+            }
+            assert!(Instant::now() < deadline, "Workflow button did not appear");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let ai = wait_for_workflow_button(&mut window);
+    assert!(ai.left() >= window.titlebar_icon("metadata").rect.right());
+    window.click(ai.center());
+    window.wait_for("노드 1개");
+    for _ in 0..3 {
+        window.draw(None);
+    }
+    let input = window
+        .ctx
+        .read_response(egui::Id::unique("workflow-path"))
+        .unwrap()
+        .rect;
+    let icon = |name: &str| {
+        window
+            .ctx
+            .read_response(egui::Id::unique(("titlebar", name)))
+            .unwrap()
+            .rect
+    };
+    let folder = icon("workflow-browse");
+    let save = icon("workflow-save");
+    assert!(input.right() <= folder.left() && folder.right() <= save.left());
+    assert!((input.center().y - save.center().y).abs() < 2.);
+    let modal = window
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::unique("workflow-window")))
+        .unwrap();
+    assert!(
+        modal.bottom() - save.bottom() < 28.,
+        "unused space: {modal:?}, {save:?}"
+    );
+    let downloads = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|p| p.join("Downloads")))
+        .unwrap();
+    assert!(window.draw(None).0.contains(downloads.to_str().unwrap()));
+    window.click(input.center());
+    let destination = tempfile::tempdir().unwrap();
+    replace_zoom_text(&mut window, destination.path().to_str().unwrap());
+    window.click(save.center());
+    window.wait_for("저장 성공");
+    assert!(destination.path().join("1.workflow.json").is_file());
+    window.reveal_controls();
+    window.click(window.titlebar_icon("ai-workflow").rect.center());
+    window.wait_for(destination.path().to_str().unwrap());
+    window.click(window.titlebar_icon("workflow-save").rect.center());
+    window.wait_for(crate::i18n::tr("workflow-save-failed"));
+    window.reveal_controls();
+    window.draw(Some(Key::ArrowRight));
+    window.wait_for("2.png");
+    window.reveal_controls();
+    let ai = wait_for_workflow_button(&mut window);
+    window.click(ai.center());
+    window.wait_for(crate::i18n::tr("workflow-failed"));
+    assert!(!window.draw(None).0.contains(crate::i18n::tr("ai-info")));
+    window.draw(Some(Key::ArrowRight));
+    window.wait_for("3.png");
+    window.reveal_controls();
+    assert!(window.ctx.read_response(workflow_id).is_none());
 }

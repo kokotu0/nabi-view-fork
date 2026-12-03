@@ -45,7 +45,6 @@ def make_archive(app, archive, windows):
                 if path.is_file():
                     output.write(path, path.relative_to(app.parent).as_posix())
     else:
-        # tar preserves the executable bit, including when packaging on Windows.
         def permissions(info):
             info.uid = info.gid = 0
             info.uname = info.gname = ""
@@ -136,7 +135,6 @@ def package(target, binary=None):
                 source.rename(destination)
                 installed.append((destination, source))
         except OSError:
-            # Move new files back before restoring the previous complete package.
             try:
                 for destination, source in reversed(installed):
                     destination.rename(source)
@@ -150,7 +148,6 @@ def package(target, binary=None):
             raise
     finally:
         if not keep_staging:
-            # Only remove the temporary directory created by this invocation.
             if staging.is_symlink() or staging.resolve().parent != target_dir:
                 raise ValueError(f"Refusing to clean an unexpected staging path: {staging}")
             shutil.rmtree(staging)

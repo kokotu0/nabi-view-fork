@@ -1,4 +1,3 @@
-//! Platform-independent phone/tablet layout and gesture decisions.
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 use eframe::egui::Vec2;
 use eframe::egui::{Pos2, Rect};
@@ -14,8 +13,6 @@ pub(crate) fn set_preview(enabled: bool) {
 
 pub(crate) use crate::core::commands::mobile_supported as supported;
 
-/// Largest contiguous part of a UI region that avoids camera cutouts and hinge
-/// divisions. A separating fold can be a line with zero width or height.
 pub(crate) fn unobstructed_rect(bounds: Rect, reserved: &[Rect]) -> Rect {
     let overlaps = |a: Rect, b: Rect| {
         a.left() < b.right() && b.left() < a.right() && a.top() < b.bottom() && b.top() < a.bottom()
@@ -36,7 +33,6 @@ pub(crate) fn unobstructed_rect(bounds: Rect, reserved: &[Rect]) -> Rect {
             best = candidate;
         }
     };
-    // A maximal empty rectangle's left/right edges touch the window or a cut.
     for left in std::iter::once(bounds.left()).chain(cuts.iter().map(Rect::right)) {
         for right in std::iter::once(bounds.right()).chain(cuts.iter().map(Rect::left)) {
             if right <= left {
@@ -91,8 +87,6 @@ impl TouchGesture {
         self.multiple = true;
         self.pan_only = true;
     }
-    /// Once a touch belongs to the enlarged image, changing its scale or
-    /// lifting a second finger cannot turn the same touch into page navigation.
     pub fn lock_pan(&mut self) {
         self.pan_only = true;
     }

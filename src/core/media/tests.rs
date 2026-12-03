@@ -192,8 +192,6 @@ fn provider_thumbnail_avoids_original_copy_and_never_satisfies_display_cache() {
             .is_none()
     );
     drop(batch);
-    // A fresh authorized capability can recover the thumbnail after restart,
-    // still without opening the original or invoking the native image API.
     let batch = thumbnail_provider_batch(
         root.path(),
         thumbs.clone(),
@@ -321,7 +319,7 @@ fn provider_display_cache_survives_new_batch_without_copying_original() {
     media.configure_cache(Some(cache.clone()));
     let (first, original) = seed_provider_display_cache(root.path(), &cache, &media);
     let first_directory = first.directory().to_owned();
-    drop(first); // Simulate a new import/session with no surviving old capability.
+    drop(first);
     let (second, copies) = provider_cache_batch(
         root.path(),
         b"asset-1",
@@ -460,8 +458,6 @@ fn visible_decode_reads_the_disk_cache_while_its_lock_is_held() {
         .unwrap();
     let cache = crate::core::disk_cache::Cache::new(root.path().join("cache"), 1024 * 1024);
     let key = cache.key(&source, display_tier(512)).unwrap();
-    // A distinct cached pixel proves the visible worker read the cache entry
-    // while a writer or pruner held the cache lock.
     cache
         .store(
             &key,
@@ -502,7 +498,6 @@ fn visible_decode_passes_a_blocked_thumbnail_and_discards_its_stale_result() {
     spawn_decode_workers(&media.0, &egui::Context::default(), move |path, _, _| {
         if path == Path::new("slow.png") {
             started.send(()).unwrap();
-            // Model a native codec that cannot cooperate with cancellation.
             receive_release
                 .lock()
                 .unwrap()
@@ -540,7 +535,6 @@ fn background_decode_waits_for_both_visible_pages_and_prioritizes_thumbnails() {
     use std::sync::mpsc;
 
     let media = Media(Arc::new(Shared::default()));
-    // Submit in reverse priority order before starting either worker.
     media.request_prefetch("prefetch.png".into(), 1024);
     media.request_thumbnail("thumbnail.png".into(), 192);
     media.request_image_in_slot(1, "current.png".into(), 1024);
@@ -595,7 +589,6 @@ fn finished_preempted_range_thumbnail_is_published_once() {
         if path == Path::new("range.png") {
             counted.fetch_add(1, AtomicOrdering::Relaxed);
             started.send(()).unwrap();
-            // A native codec that finishes despite the preemption request.
             receive_release
                 .lock()
                 .unwrap()
@@ -651,14 +644,12 @@ fn reduced_jpeg_thumbnails_run_beside_a_busy_background_decoder() {
             .unwrap()
     };
     assert_eq!(next(), Path::new("prefetch.png"));
-    // A full-size thumbnail shares the busy background decoder...
     media.request_thumbnail_with("full.png".into(), 192, Urgency::RangeThumbnail);
     assert_eq!(
         receive_started.recv_timeout(Duration::from_millis(150)),
         Err(mpsc::RecvTimeoutError::Timeout),
         "at most one full-size background decode at a time"
     );
-    // ...a reduced JPEG thumbnail does not wait for it.
     media.request_thumbnail_with("reduced.jpg".into(), 192, Urgency::RangeThumbnail);
     assert_eq!(next(), Path::new("reduced.jpg"));
     release.send(()).unwrap();
@@ -746,7 +737,6 @@ fn resized_window_reuses_a_larger_display_tier_without_decoding() {
         .save(&source)
         .unwrap();
     let cache = crate::core::disk_cache::Cache::new(root.path().join("cache"), 1024 * 1024);
-    // An entry written by a larger window; white marks a cache hit.
     cache
         .store(
             &cache.key(&source, 2048).unwrap(),
@@ -766,7 +756,6 @@ fn resized_window_reuses_a_larger_display_tier_without_decoding() {
             decode(path, side, live)
         },
     );
-    // 1536 shares the 2048 tier; 900 falls back to the larger 2048 entry.
     for request in [1536, 900] {
         let id = media.request_image_in_slot(0, source.clone(), request);
         match next_event(&media) {
@@ -820,7 +809,6 @@ fn strip_thumbnail_lands_in_the_library_store_and_is_decoded_once() {
         }
     };
     assert_eq!(thumbnail(&media), [256, 128]);
-    // The library list reads the same file under its own key.
     let key = crate::core::library::thumbnail_key(&source).unwrap();
     let listed = crate::core::library::load_thumbnail(&cache.thumbnail_dir(), &key).unwrap();
     assert_eq!(listed.size, [256, 128]);
@@ -837,9 +825,7 @@ fn strip_thumbnail_lands_in_the_library_store_and_is_decoded_once() {
 }
 #[test]
 fn os_decoder_original_size_follows_its_upright_output() {
-    // Header size before EXIF rotation, output after it: swap.
     assert_eq!(upright_original([4000, 3000], [1536, 2048]), [3000, 4000]);
-    // Already in the same orientation, square output or square source: keep.
     assert_eq!(upright_original([3000, 4000], [1536, 2048]), [3000, 4000]);
     assert_eq!(upright_original([4000, 3000], [256, 256]), [4000, 3000]);
     assert_eq!(upright_original([3000, 3000], [256, 192]), [3000, 3000]);
@@ -1032,7 +1018,6 @@ fn rotated_jpeg_reports_upright_dimensions_after_scaling() {
     let path = dir.path().join("camera.jpg");
     DynamicImage::new_rgb8(20, 10).save(&path).unwrap();
     let jpeg = fs::read(&path).unwrap();
-    // APP1 with a little-endian TIFF IFD holding orientation 6 (90°).
     let exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
     let mut oriented = jpeg[..2].to_vec();
     oriented.extend_from_slice(&[0xff, 0xe1]);
@@ -1101,7 +1086,6 @@ fn reduced_jpeg_decoding_matches_full_decoding_within_tolerance() {
     let source = textured(1600, 1200);
     write_jpeg(&path, &source);
     for side in [192, 256, 600] {
-        // The reduced path must actually handle these requests.
         let frame = jpeg::decode_scaled(&path, side, &|| true).unwrap().unwrap();
         let [out_w, out_h] = output_size(1600, 1200, side);
         assert_eq!(frame.image.size, [out_w as usize, out_h as usize]);
@@ -1137,7 +1121,6 @@ fn full_size_jpeg_requests_stay_on_the_general_decoder() {
     assert!(jpeg::decode_scaled(&path, 300, &|| true).unwrap().is_none());
     assert!(jpeg::decode_scaled(&path, 200, &|| true).unwrap().is_none());
     assert_eq!(decode(&path, 300, &|| true).unwrap().image.size, [300, 200]);
-    // Not actually a JPEG: the general decoder reports the format by content.
     let disguised = dir.path().join("disguised.jpg");
     DynamicImage::new_rgb8(40, 20)
         .save_with_format(&disguised, image::ImageFormat::Png)
@@ -1172,7 +1155,6 @@ fn reduced_jpeg_decoding_applies_exif_orientation() {
 fn jpeg_above_the_full_decode_pixel_limit_opens_reduced() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("huge.jpg");
-    // 65.5 million pixels: above MAX_PIXELS, below MAX_SCALED_PIXELS.
     let (w, h) = (16_384, 4_000);
     assert!(u64::from(w) * u64::from(h) > MAX_PIXELS);
     write_jpeg(
@@ -1223,7 +1205,6 @@ fn native_scaled_decoding_applies_orientation_and_matches_rust_pixels() {
         .expect("The platform ships a JPEG codec");
     assert_eq!(scaled.original, [200, 400]);
     assert_eq!(scaled.image.dimensions(), (50, 100));
-    // Same picture as the Rust decoder within resampling noise.
     let rust = jpeg::decode_scaled(&path, 100, &|| true).unwrap().unwrap();
     assert_eq!(rust.image.size, [50, 100]);
     let error: f64 = scaled
@@ -1240,7 +1221,6 @@ fn native_scaled_decoding_applies_orientation_and_matches_rust_pixels() {
         .sum::<f64>()
         / (50.0 * 100.0);
     assert!(error < 8.0, "mean channel error {error}");
-    // Over the pixel limit is refused, not decoded at full size.
     assert_eq!(
         crate::platform::platform_image::decode_scaled(&path, 4096, 100)
             .unwrap()

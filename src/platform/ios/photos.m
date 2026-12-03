@@ -1,5 +1,3 @@
-// PhotoKit read access is requested only when opening a photo bookmark.
-// API review: https://developer.apple.com/documentation/photos
 #import <Photos/Photos.h>
 #import "photo_snapshot.h"
 #include <fcntl.h>
@@ -25,8 +23,6 @@ extern void nabi_mobile_access_changed(void);
 - (void)photoLibraryDidChange:(PHChange *)changeInstance {
     (void)changeInstance;
     nabi_photo_snapshot_changed();
-    // Photos delivers changes on its own queue. Rust only records an event;
-    // it decides whether the active source needs refreshing on its UI thread.
     nabi_mobile_access_changed();
 }
 @end
@@ -57,8 +53,6 @@ int nabi_mobile_photo_status(void) {
     return 1;
 }
 
-// The caller lends a temporary output FD for this synchronous request. Late
-// callbacks see active=NO under the same lock before Rust closes that FD.
 int nabi_photos_read(NSString *token, int fd, uint64_t limit,
                      bool (*live)(void *), void *context) {
     @autoreleasepool {
@@ -156,8 +150,6 @@ static void nabi_import_photos(NSString *identifier) {
             return (status == 3 || status == 4) && nabi_mobile_photo_status() == status
                 && nabi_photo_snapshot_revision() == revision;
         };
-        // Names were validated by ImportBatch; still bound the FFI copy and
-        // reject an invalid explicit name rather than seeding a different photo.
         char requested[201];
         size_t length = nabi_mobile_import_requested_name(NULL, 0);
         NSString *name = nil;
@@ -174,8 +166,6 @@ static void nabi_import_photos(NSString *identifier) {
         BOOL complete = current();
         NSUInteger listed = 0;
         if (seed && complete) {
-            // Only this resource has been inspected so far. Publishing does
-            // not commit a one-page source marker or finish the import gate.
             complete = nabi_import_photo_entry(seed) && current() && nabi_mobile_import_seed();
             listed++;
         }
@@ -183,22 +173,15 @@ static void nabi_import_photos(NSString *identifier) {
         for (NSUInteger i = 0; complete && i < assets.count; i++) {
             @autoreleasepool {
                 if (!current()) { complete = NO; break; }
-                // Keep the snapshot's native creation-date order, even though
-                // the selected file was staged first. Do not read its resource twice.
                 NSDictionary *entry = i == seedIndex ? seed : nabi_photo_entry(assets[i]);
                 if (!current()) { complete = NO; break; }
                 [entries addObject:entry];
                 if (i == seedIndex || entry[@"missing"]) continue;
                 listed++;
                 if (!nabi_import_photo_entry(entry)) {
-                    // The 1,001st supported result normally hits Rust's cap.
-                    // Other early stops are incomplete/cancelled snapshots.
                     complete = i + 1 == assets.count;
                     break;
                 }
-                // Unsupported extensions may have skipped the first root
-                // candidate. Rust publishes only its first supported seed and
-                // treats later calls as no-ops; explicit names never fall back here.
                 if (!explicitName && !nabi_mobile_import_seed()) { complete = NO; break; }
             }
         }

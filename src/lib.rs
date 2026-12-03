@@ -1,4 +1,3 @@
-//! Local image viewer. Platform hosts share the same application and image pipeline.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 extern crate zip_apple as zip;
 

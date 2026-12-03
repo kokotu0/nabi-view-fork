@@ -114,9 +114,7 @@ fn b_bookmarks_the_shown_image_under_a_name_the_user_types() {
         text.contains(&folder),
         "The folder name is the default: {text}"
     );
-    // The suggestion is selected, so typing replaces it.
     window.draw_events(vec![Event::Text("Mountains".into())], egui::Modifiers::NONE);
-    // Arrow keys edit the title instead of turning pages.
     window.draw(Some(Key::ArrowRight));
     let text = window.draw(None).0;
     assert!(
@@ -132,7 +130,6 @@ fn b_bookmarks_the_shown_image_under_a_name_the_user_types() {
     assert_eq!(saved[0].folder, dir);
     assert_eq!(saved[0].image, Some(dir.join("02 Pelagic.png")));
 
-    // The thumbnail is written to the user's state folder in the background.
     let deadline = Instant::now() + Duration::from_secs(8);
     let thumbnail = loop {
         window.draw(None);
@@ -147,7 +144,6 @@ fn b_bookmarks_the_shown_image_under_a_name_the_user_types() {
     window.reveal_controls();
     window.wait_for("(2/5)");
 
-    // Adding the same folder again says so and keeps a single bookmark.
     window.draw(Some(Key::B));
     let text = window.draw(None).0;
     assert!(
@@ -161,7 +157,6 @@ fn b_bookmarks_the_shown_image_under_a_name_the_user_types() {
             .viewport_commands
             .contains(&egui::ViewportCommand::Close)
     );
-    // The earlier toast may still mention the bookmark; the dialog notice may not.
     window.draw(None);
     let text = window.draw(None).0;
     assert!(
@@ -170,7 +165,6 @@ fn b_bookmarks_the_shown_image_under_a_name_the_user_types() {
     );
     assert_eq!(bookmarks(&state).len(), 1);
 
-    // A new window lists it with its thumbnail and opens it at its image.
     window.app = Viewer::new(
         &CreationContext::_new_kittest(window.ctx.clone()),
         None,

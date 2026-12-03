@@ -24,7 +24,6 @@ fn idle_empty_window_sleeps_and_wakes_for_menu_and_fullscreen_input() {
     };
     let mut window = TestWindow::open_with_settings(None, &settings);
     let settle = |window: &mut TestWindow, state| {
-        // Allow pending UI animations and the cursor deadline to expire.
         for _ in 0..8 {
             window.time += 1.;
             window.draw(None);
@@ -49,7 +48,6 @@ fn idle_empty_window_sleeps_and_wakes_for_menu_and_fullscreen_input() {
                 .viewport_commands
                 .contains(&egui::ViewportCommand::Fullscreen(fullscreen))
         );
-        // Toasts use wall time independently of egui's simulated animation time.
         std::thread::sleep(Duration::from_millis(settings.toast_ms.into()));
         settle(&mut window, "fullscreen toggle");
     }
@@ -94,7 +92,6 @@ fn mobile_brand_opens_recent_and_bookmarks_with_a_full_touch_target() {
                 .read_response(egui::Id::unique(("titlebar", "minimize")))
                 .is_none()
         );
-        // Press the edge of the target, outside the 24px icon itself.
         window.click(home.left_center() + egui::vec2(3., 0.));
         let text = window.draw(None).0;
         assert!(
@@ -281,7 +278,7 @@ fn chrome_tooltips_show_current_native_shortcuts_on_a_smaller_second_line() {
         ),
         ("pin", "Pin controls", "H".into()),
         ("close", "Close window", shortcut_label("Primary+W")),
-        ("spread", "Single image", "B".into()),
+        ("spread", tr("single-page-view"), "B".into()),
         ("random", "Random order", "Y".into()),
     ] {
         let text = hover_icon(&mut window, icon);
@@ -305,12 +302,11 @@ fn chrome_tooltips_show_current_native_shortcuts_on_a_smaller_second_line() {
                 < title.galley.job.sections[0].format.font_id.size
         );
     }
-    // Removing a binding must not restore or display the default key.
     let text = hover_icon(&mut window, "slideshow");
     assert!(text.contains("Slideshow"));
     assert!(!text.lines().any(|line| line == "Q"));
 
-    for label in ["Two pages (right)", "Two pages (left)", "Single image"] {
+    for label in ["spread-right", "spread-left", "single-page-view"].map(tr) {
         window.click(window.titlebar_icon("spread").rect.center());
         let text = hover_icon(&mut window, "spread");
         assert!(text.lines().any(|line| line == label), "{text}");
@@ -343,7 +339,6 @@ fn minimize_stays_immediately_left_of_close_in_both_layout_directions() {
             assert!(window.ctx.viewport_rect().contains_rect(minimize));
             assert!(window.ctx.viewport_rect().contains_rect(close));
             if !rtl {
-                // The X glyph spans 6px either side of the button center.
                 let gap = width - (close.center().x + 6.);
                 assert!(
                     (gap - 14.).abs() <= 1.,
@@ -362,8 +357,6 @@ fn short_chrome_tooltips_stay_on_one_line_when_the_screen_has_room() {
         ("metadata", "image-metadata"),
         ("close", "close-window"),
     ];
-    // egui remembers each tooltip's size and wraps at it next frame; at
-    // fractional display scales that rounded size can be narrower than the text.
     for scale in [1., 1.25, 1.5, 1.75] {
         let mut window = TestWindow::sample_with_settings(&Settings {
             language: crate::i18n::Language::English,

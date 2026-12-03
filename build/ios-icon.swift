@@ -1,5 +1,3 @@
-// Render centered iPhone/iPad icon variants from the shared app artwork.
-// Usage: swift build/ios-icon.swift SOURCE.png AppIcon.png [AppIconTinted.png]
 import AppKit
 
 func fail(_ message: String) -> Never {
@@ -14,7 +12,6 @@ guard (3...4).contains(CommandLine.arguments.count),
       let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)
       else { fail("Pass the shared 1024px icon, AppIcon.png and optional AppIconTinted.png") }
 
-// The shared master already sets size and alignment for every platform.
 let size = input.width
 let placement = CGRect(x: 0, y: 0, width: size, height: size)
 
@@ -42,7 +39,6 @@ if CommandLine.arguments.count == 4 {
     tinted.setFillColor(CGColor(gray: 0, alpha: 1))
     tinted.fill(CGRect(x: 0, y: 0, width: size, height: size))
     tinted.interpolationQuality = .high
-    // Convert the artwork to gray, preserving the mountain ridges within the wings.
     tinted.draw(input, in: placement)
     try writePNG(tinted, to: CommandLine.arguments[3])
 }

@@ -17,9 +17,6 @@ impl Viewer {
         });
         let was_focused = ctx.input(|i| i.focused);
         if !input.focused || !was_focused || interrupted.is_some() {
-            // PointerGone and focus loss do not release egui's held buttons.
-            // Reset before processing re-entry movement, including a leave and
-            // a new press arriving together in the same native event batch.
             let position = ctx.pointer_interact_pos().unwrap_or_default();
             let cutoff = if input.focused {
                 interrupted.map_or(0, |index| index + 1)
@@ -43,17 +40,12 @@ impl Viewer {
                 index += 1;
                 !stale
             });
-            // The first unfocused pass releases the old press. Subsequent
-            // passes only discard stray pointer input; synthesizing a release
-            // on every pass makes egui immediately request another one.
             if !was_focused && !input.focused {
                 return;
             }
             self.canvas_drag = None;
             ctx.input_mut(|i| i.pointer = egui::PointerState::default());
             ctx.stop_dragging();
-            // With the button state already cleared, this release cannot click.
-            // It also clears egui's old potential click target before a new press.
             input.events.insert(
                 0,
                 egui::Event::PointerButton {
@@ -82,9 +74,6 @@ impl Viewer {
         }
     }
 
-    /// The recent/bookmark screen covers the canvas. Clicks assigned to the
-    /// commands its keyboard shortcuts also allow there (so the button that
-    /// opened it closes it again) keep working over it.
     pub(super) fn library_mouse(&mut self, ctx: &egui::Context) {
         if crate::app::is_mobile()
             || !self.library.open
@@ -182,7 +171,6 @@ impl Viewer {
             return;
         }
         let mut events = ctx.input(|i| i.events.clone());
-        // Restore shortcut order for the app only, after egui's focus pass.
         for (at, tab) in self.tab_presses.drain(..) {
             events.insert(at.min(events.len()), tab);
         }
@@ -225,7 +213,6 @@ impl Viewer {
                 .as_ref()
                 .is_some_and(|search| search.is_empty())
             {
-                // Escape is a searchable registered key too; another Escape clears the filter.
                 self.shortcut_search = Some(chord);
                 ctx.input_mut(|i| i.consume_key(modifiers, key));
                 continue;
@@ -242,8 +229,6 @@ impl Viewer {
                 continue;
             }
             if self.inspector.filter_focused(ctx) {
-                // Keys go to the filter text, except Escape, which clears it
-                // and then releases focus so later keys are shortcuts again.
                 if key == Key::Escape {
                     self.inspector.escape_focused_filter(ctx);
                     ctx.input_mut(|i| i.consume_key(modifiers, key));
@@ -251,8 +236,6 @@ impl Viewer {
                 self.release_held_input();
                 continue;
             }
-            // Selection has priority over the viewer's other Escape actions.
-            // The matching undo remains reachable if an overlay stayed open.
             if !self.shortcut_input_active() && self.command_available("clear-selection") {
                 let clear = key == Key::Escape
                     && modifiers == egui::Modifiers::NONE
@@ -277,8 +260,6 @@ impl Viewer {
                 }
             }
             if key == Key::Escape {
-                // A popup may already have consumed Escape during egui's focus pass.
-                // Preserve its input-time state so this same press cannot close the viewer.
                 let handled = if self.popup_open_at_input || ctx.any_popup_open() {
                     egui::Popup::close_all(ctx);
                     self.menu_open = false;
@@ -341,8 +322,6 @@ impl Viewer {
                 self.run("about", ctx);
                 continue;
             }
-            // The empty viewer's default menu keeps normal keyboard commands;
-            // a menu explicitly opened over the viewer still takes the input.
             if self.settings_open
                 || self.menu_open
                 || (self.overlay_open() && !self.default_menu_visible())

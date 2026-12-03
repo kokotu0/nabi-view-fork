@@ -1,7 +1,4 @@
 #!/bin/sh
-# Optional project-local Android tools. Explicit environment values take priority.
-# Source this file and call nabi_android_environment PROJECT_ROOT, or run it with
-# a command: sh build/android-env.sh sdkmanager --list_installed
 nabi_android_environment() {
     nabi_env_root=$1
     nabi_env_runtime=$nabi_env_root/ai/runtime
@@ -21,7 +18,6 @@ nabi_android_environment() {
             ANDROID_NDK_HOME=$nabi_env_sdk/ndk/28.2.13676358
             export ANDROID_NDK_HOME
         fi
-        # Use tools from the chosen SDK when those commands are not already set up.
         for nabi_env_tools in "$nabi_env_sdk/cmdline-tools/22.0/bin" "$nabi_env_sdk/cmdline-tools/latest/bin"; do
             if [ -x "$nabi_env_tools/sdkmanager" ] && ! command -v sdkmanager >/dev/null 2>&1; then
                 PATH=$nabi_env_tools:$PATH
@@ -33,9 +29,6 @@ nabi_android_environment() {
         if [ -x "$nabi_env_sdk/emulator/emulator" ] && ! command -v emulator >/dev/null 2>&1; then
             PATH=$nabi_env_sdk/emulator:$PATH
         fi
-        # Platform-tools 37.0.1's mDNS server aborts in libunwind on this
-        # Apple Silicon setup. Direct emulator/USB connections still work.
-        # Scope the workaround to this local SDK; explicit choices win.
         if [ -z "${ADB_MDNS+x}" ] \
             && [ "$nabi_env_sdk" = "$nabi_env_runtime/android-sdk" ] \
             && [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] \
@@ -66,8 +59,6 @@ nabi_android_environment() {
     done
     export PATH
 
-    # Ordinary SDK installations keep their normal defaults. Only the optional
-    # local tool setup puts new caches, AVDs and temporary files under ai/.
     if [ "$nabi_env_local" = yes ]; then
         if [ -z "${GRADLE_USER_HOME:-}" ]; then
             GRADLE_USER_HOME=$nabi_env_root/ai/cache/gradle
@@ -79,8 +70,6 @@ nabi_android_environment() {
             mkdir -p "$ANDROID_USER_HOME" || return 1
             export ANDROID_USER_HOME
         fi
-        # Native emulator tools do not consistently honor ANDROID_USER_HOME.
-        # Their documented override is ANDROID_EMULATOR_HOME.
         if [ -z "${ANDROID_EMULATOR_HOME:-}" ]; then
             ANDROID_EMULATOR_HOME=$ANDROID_USER_HOME
             mkdir -p "$ANDROID_EMULATOR_HOME" || return 1
@@ -101,8 +90,6 @@ nabi_android_environment() {
             ANDROID_ADB_LOG_PATH=$nabi_env_root/ai/tmp/android-environment/adb.log
             export ANDROID_ADB_LOG_PATH
         fi
-        # adb still keeps its default authentication key in $HOME/.android;
-        # ADB_VENDOR_KEYS adds keys rather than relocating that default key.
     fi
     unset nabi_env_root nabi_env_runtime nabi_env_local nabi_env_sdk nabi_env_tools nabi_env_tool
 }

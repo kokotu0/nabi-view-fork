@@ -33,8 +33,6 @@ def copy_resources(root, destination, *, macos=False, windows=False):
             source = windows_icons.get(name, f"assets/icons/{name}")
             resources.append((source, f"icons/{name}"))
 
-    # Git ignores do not apply to filesystem copies. Never copy a whole asset
-    # directory, or follow a resource link into local files outside this set.
     for source, _ in resources:
         path = root
         for component in Path(source).parts:
@@ -47,7 +45,6 @@ def copy_resources(root, destination, *, macos=False, windows=False):
     for source, relative in resources:
         output = destination / relative
         output.parent.mkdir(parents=True, exist_ok=True)
-        # Copy content only, without local extended attributes or metadata.
         shutil.copyfile(root / source, output)
         output.chmod(0o644)
 

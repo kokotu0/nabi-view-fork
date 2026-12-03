@@ -1,4 +1,5 @@
 mod actions;
+mod ai_workflow;
 #[cfg(any(target_os = "android", test))]
 mod android_sources;
 mod animation;
@@ -31,6 +32,7 @@ mod mobile_sources;
 mod mobile_swipe;
 mod move_files;
 mod navigation;
+mod output_folder;
 mod overlay;
 mod prefill;
 mod prewarm;
@@ -66,7 +68,6 @@ const SELECTION_FILL: Color32 = Color32::from_rgb(46, 65, 77);
 const CHECKED: Color32 = Color32::from_rgb(131, 188, 152);
 const ON_ACCENT: Color32 = Color32::from_rgb(16, 32, 42);
 
-/// A dark keyline keeps the light focus ring legible on a filled button too.
 fn focus_ring(painter: &egui::Painter, rect: Rect) {
     let ring = rect.shrink(1.);
     painter.rect_stroke(
@@ -95,26 +96,15 @@ fn selection_mark(painter: &egui::Painter, rect: Rect) {
         egui::Stroke::new(3., ACCENT),
     );
 }
-/// Notices that need attention without being failures.
 const WARNING: Color32 = Color32::from_rgb(244, 198, 145);
-/// Below this window width the bars use smaller buttons and tighter spacing.
 const NARROW_WIDTH: f32 = 700.;
-/// Smallest comfortable touch target on a phone.
 const TOUCH_TARGET: f32 = 44.;
-/// Manual zoom limits, in percent of the image's own pixels.
 const ZOOM_PERCENT: std::ops::RangeInclusive<f32> = 20. ..=3000.;
-/// One zoom-in or zoom-out step.
 const ZOOM_STEP: f32 = 1.25;
-/// Longest side decoded for a page; larger images show a reduced preview.
 const MAX_DECODE_SIDE: u32 = 4096;
-/// Prefetched textures above this many pixels upload one per frame.
 const LARGE_UPLOAD_PIXELS: usize = 4_000_000;
-/// Prefetched frames kept while uploads are deferred.
 const HELD_PREFETCH: usize = 2;
-/// Longest side decoded for the thumbnail strip.
-/// The library list uses the same size and disk store, so each page decodes once.
 const THUMBNAIL_DECODE_SIDE: u32 = crate::core::library::THUMBNAIL_EDGE;
-/// Page steps typed while a folder is still loading; later ones are dropped.
 const MAX_PENDING_STEPS: usize = i16::MAX as usize;
 const TOP_BAR_HEIGHT: f32 = 47.;
 const STATUS_BAR_HEIGHT: f32 = 45.;
@@ -132,7 +122,6 @@ fn command_supported(id: &str) -> bool {
         && (id != "reveal" || crate::platform::reveal_file::supported())
 }
 
-/// Android removes staged copies from the viewer. iOS uses the native original.
 const REMOVES_FROM_LIST: bool = cfg!(target_os = "android");
 
 fn command_label(id: &str) -> &'static str {
@@ -163,8 +152,6 @@ struct Picture {
 }
 type Ticket = (u64, PathBuf, u32);
 
-// Keep texture ownership, not just texture IDs: cache eviction must not free
-// the last successfully painted frame while another image is being decoded.
 struct PresentedImage {
     hdr: Option<std::sync::Arc<crate::ui::hdr::Texture>>,
     handle: egui::TextureHandle,
@@ -212,8 +199,6 @@ impl Presentation {
                 shown.x <= slot.x + 0.001 && shown.y <= slot.y + 0.001
             })
         {
-            // Loading the next page must not leave a now-fitted retained image
-            // off-center after a resize. Discard the offset permanently.
             for image in &mut self.images {
                 image.rect = image.rect.translate(-self.pan);
                 image.backdrop = image.backdrop.translate(-self.pan);
@@ -283,8 +268,6 @@ impl Presentation {
             let display = next.source_rect_to_display(source);
             let size = next.size(self.image_transform.size(image.backdrop.size()));
             let backdrop = if rotation_changed {
-                // Keep the retained frame's pixel scale while the next page is
-                // decoding, and keep two pages joined at their central seam.
                 let x = if (image.clip.width() - canvas.width()).abs() < 0.001 {
                     image.clip.center().x
                 } else if image.clip.center().x < canvas.center().x {
@@ -341,10 +324,7 @@ pub struct Viewer {
     sorting: sorting::Sorting,
     #[cfg(all(target_os = "macos", not(test)))]
     mac_access: Option<crate::platform::mac_access::Access>,
-    // Current page anchoring the focused spread. This is navigation state,
-    // independent of widget/keyboard focus and checked selection.
     focus_index: usize,
-    // Window-local pairing alignment selected by one-page navigation.
     spread_shifted: bool,
     checked: HashSet<PathBuf>,
     check_navigation: Option<checked_files::CheckNavigation>,
@@ -363,28 +343,18 @@ pub struct Viewer {
     prefetch_blocked: HashSet<PathBuf>,
     prefetch_settings: (usize, u32, u32),
     prefetch_urgency: media::Urgency,
-    /// Pages whose display entry a disk-only prefetch confirmed on disk.
     disk_warmed: HashSet<PathBuf>,
-    /// Bookmarks and recent folders prepared on disk while idle.
     prefill: prefill::Prefill,
-    /// Prefetched frames waiting for the upload policy (M7).
     held_prefetch: std::collections::VecDeque<(u64, PathBuf, media::Frame, u32)>,
-    /// Large prefetched textures uploaded during this frame.
     large_uploads: usize,
-    /// Reading direction from the last short step; a jump resets it to forward.
     backward: bool,
     memory_monitor: crate::core::cache::Monitor,
     memory_policy: crate::core::cache::Policy,
     pictures: HashMap<PathBuf, Picture>,
-    // Dimensions survive texture eviction, so page grouping remains stable.
     page_sizes: HashMap<PathBuf, [u32; 2]>,
-    // Group pages using the monitor, independently of window size and chrome.
     layout_monitor: Vec2,
-    // Two-page spreads are offered only when the display is wider than tall.
     landscape: bool,
-    /// Native OS window mode, independent of the viewer's immersive controls.
     mobile_windowed: Option<bool>,
-    /// UIKit hosts the tool strip when the scene provides a vertical bar.
     native_toolbar: bool,
     #[cfg(target_os = "ios")]
     native_toolbar_items: Vec<chrome::ToolbarCommand>,
@@ -403,12 +373,11 @@ pub struct Viewer {
     last_error: String,
     toasted_error: String,
     frame: u64,
-    /// Recent folders, bookmarks and their overlay, dialogs and thumbnails.
     library: library::Library,
-    /// The zip or 7z archive open in this window, shown like a folder.
     archives: archive::Archives,
     recent_moves: Vec<PathBuf>,
     move_dialog: Option<move_files::MoveDialog>,
+    workflow_dialog: Option<ai_workflow::Dialog>,
     convert_dialog: Option<convert_images::Dialog>,
     rename_dialog: Option<rename_files::RenameDialog>,
     zoom: f32,
@@ -435,7 +404,6 @@ pub struct Viewer {
     show_full_notices: bool,
     hide_controls: bool,
     controls_visible: bool,
-    /// No deadline while edge hover or an open control holds the bars visible.
     controls_hide_at: Option<f64>,
     held_key: Option<(Key, &'static str, f64)>,
     canvas_drag: Option<CanvasDrag>,
@@ -462,7 +430,6 @@ impl Viewer {
         crate::app::is_mobile() && self.mobile_windowed == Some(false)
     }
 
-    /// Runtime visibility/execution only; saved shortcuts keep static support.
     fn command_available(&self, id: &str) -> bool {
         !self.library.opening_preview_active()
             && !(self.source_list_pending()
@@ -509,7 +476,6 @@ impl Viewer {
         store: Result<Store, String>,
     ) -> Self {
         let ctx = &cc.egui_ctx;
-        // All quit keys belong to the editable app bindings, including capture dialogs.
         ctx.options_mut(|options| options.quit_shortcuts.clear());
         let mut style = (*ctx.global_style()).clone();
         style.visuals = egui::Visuals::dark();
@@ -632,6 +598,7 @@ impl Viewer {
             recent_moves: Vec::new(),
             move_dialog: None,
             rename_dialog: None,
+            workflow_dialog: None,
             convert_dialog: None,
             zoom: 1.0,
             zoom_override: None,
@@ -699,8 +666,6 @@ impl Viewer {
             }
         }
         app.sync_disk_cache();
-        // eframe supplies the native window size before its first UI pass;
-        // Context::viewport_rect() still has a placeholder size at this point.
         if let Some(screen) = ctx.input(|input| input.viewport().inner_rect) {
             app.update_fit_limit(screen, ctx.pixels_per_point());
         }
@@ -751,7 +716,6 @@ impl Viewer {
     }
 
     fn save(&mut self) {
-        // Notify queued workers before settings persistence can block the UI.
         self.sync_disk_cache();
         if let Some(store) = &self.store
             && let Err(e) = store.save(&self.settings)
@@ -769,6 +733,7 @@ impl Viewer {
         self.move_window(ctx);
         self.rename_window(ctx);
         self.convert_window(ctx);
+        self.workflow_window(ctx);
         self.bookmark_window(ctx);
         self.archive_window(ctx);
         self.clear_recent_window(ctx);
@@ -780,12 +745,10 @@ impl Viewer {
         crate::ui::mobile::unobstructed_rect(rect, &self.reserved_regions)
     }
 
-    /// Stops key auto-repeat, e.g. when a dialog takes the input.
     fn release_held_input(&mut self) {
         self.held_key = None;
     }
 
-    /// Leaves shortcut editing, search and filtering in the settings screen.
     fn close_shortcut_editing(&mut self) {
         self.shortcut_editor = None;
         self.shortcut_search = None;
@@ -794,13 +757,10 @@ impl Viewer {
         self.shortcut_reset_prompt = false;
     }
 
-    /// A menu, list or dialog above the canvas that takes its input.
     fn overlay_open(&self) -> bool {
         self.menu_visible() || self.library.modal() || self.dialog_open() || self.random_prompt
     }
 
-    /// Close transient layers first, then return the photo viewer to its start
-    /// destination. Back from home lets the platform leave the app.
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     fn handle_back(&mut self, ctx: &egui::Context) -> bool {
         if self.mobile_import_loading() || self.library.opening_preview_active() {
@@ -821,7 +781,6 @@ impl Viewer {
             self.shortcut_reset_prompt = false;
             self.reset_prompt = None;
         } else if self.shortcut_editor.take().is_some() || self.zoom_input.take().is_some() {
-            // Taking the editor or the zoom field closed it.
         } else if self.random_prompt {
             self.random_prompt = false;
         } else if self.library.clear_prompt {
@@ -830,6 +789,8 @@ impl Viewer {
             self.library.dialog = None;
         } else if self.archives.password_prompt_open() {
             self.leave_archive();
+        } else if self.workflow_dialog.is_some() {
+            self.workflow_dialog.take_if(|d| !d.saving());
         } else if let Some(dialog) = &mut self.convert_dialog {
             if !dialog.dismiss_prompt() && !dialog.busy() {
                 self.convert_dialog = None;
@@ -839,7 +800,6 @@ impl Viewer {
                 self.rename_dialog = None;
             }
         } else if self.move_dialog.is_some() {
-            // A running move keeps its dialog; the gesture is still used up.
             if self.file_job.is_none() {
                 self.move_dialog = None;
             }
@@ -853,7 +813,6 @@ impl Viewer {
         } else {
             self.open_mobile_home(ctx);
         }
-        // A closed dialog must not keep the on-screen keyboard up.
         ctx.memory_mut(|m| {
             if let Some(id) = m.focused() {
                 m.surrender_focus(id);
@@ -877,8 +836,6 @@ impl eframe::App for Viewer {
             crate::i18n::set_language(self.settings.language.clone());
             ctx.request_repaint();
         }
-        // eframe 0.37 skips ui for minimized/occluded windows. Shutdown and
-        // file-operation completion must still run there, without painting.
         self.close_request_accepted = false;
         #[cfg(target_os = "macos")]
         if crate::platform::mac_open::take_close_all() && !self.shortcut_input_active() {
@@ -912,9 +869,7 @@ impl eframe::App for Viewer {
     }
 
     fn on_exit(&mut self) {
-        // The folder reopens at the page this window showed last.
         self.remember_page();
-        // Nothing reads the extracted pages any more.
         self.archives.close();
         if let Err(error) = self.window_size_state.flush(self.store.as_ref()) {
             eprintln!("Could not save window size: {error}");
@@ -947,14 +902,11 @@ impl eframe::App for Viewer {
                 if self.mobile_viewport.is_some()
                     && (self.mobile_viewport != Some(safe) || self.reserved_regions != reserved)
                 {
-                    // An old touch origin belongs to the previous pane.
                     self.touch_gesture.cancel();
                     self.mobile_swipe = None;
                 }
                 self.mobile_viewport = Some(safe);
                 self.reserved_regions = reserved;
-                // Center dialogs in a usable pane; viewer rails keep their own
-                // areas when the photo is visible across the unfolded window.
                 if self.settings_open
                     || self.library.modal()
                     || self.menu_visible()
@@ -988,8 +940,6 @@ impl eframe::App for Viewer {
             self.tab_presses.clear();
             return;
         }
-        // egui schedules focus traversal before App::update. Keep Tab in the
-        // app shortcut stream only, including when a toolbar button has focus.
         let mut index = 0;
         input.events.retain(|event| {
             match event {
@@ -1022,8 +972,6 @@ impl eframe::App for Viewer {
         if self.close_request_accepted {
             return;
         }
-        // Native results and dropped files can queue a visible image below,
-        // before canvas() paints anything (or while the viewer is still empty).
         self.update_fit_limit(root.available_rect_before_wrap(), ctx.pixels_per_point());
         if let Some(display) = &mut self.render_state {
             display.configure();
@@ -1032,7 +980,6 @@ impl eframe::App for Viewer {
         if !crate::app::is_mobile() {
             self.cursor_idle.observe(ctx, self.fullscreen);
         }
-        // Widgets may replace this with resize/grab/text cursors below.
         ctx.set_cursor_icon(egui::CursorIcon::Default);
         self.sync_disk_cache();
         let animation_time = if self.settings.reduce_motion {
@@ -1173,7 +1120,6 @@ impl eframe::App for Viewer {
                 self.last_error = error;
             }
         }
-        // Persist only after a frame containing an image has already been submitted.
         if !self.pictures.is_empty()
             && let Some(dir) = self.library.remember.take()
             && self.settings.remember_recent
@@ -1188,22 +1134,17 @@ impl eframe::App for Viewer {
         if let Some(sample) = self.memory_monitor.take() {
             self.apply_memory_sample(sample);
         }
-        // Keep the last known monitor if the OS temporarily cannot report it.
-        // Never fall back to window geometry, which would change page grouping
-        // when resizing, pinning chrome, or entering full screen.
-        if let Some(size) = ctx
+        let viewport = self.mobile_viewport.unwrap_or_else(|| ctx.viewport_rect());
+        if crate::app::is_mobile() {
+            self.layout_monitor = self.unobstructed_rect(viewport).size();
+        } else if let Some(size) = ctx
             .input(|i| i.viewport().monitor_size)
             .filter(|size| size.is_finite() && size.x > 0. && size.y > 0.)
         {
             self.layout_monitor = size;
         }
-        // Mobile follows the current app window, including tablet rotation and
-        // split-screen resizing. Desktops follow the monitor so that resizing
-        // the window does not toggle the spread.
-        let display = if crate::app::is_mobile() || self.layout_monitor == Vec2::ZERO {
-            self.mobile_viewport
-                .unwrap_or_else(|| ctx.viewport_rect())
-                .size()
+        let display = if self.layout_monitor == Vec2::ZERO {
+            viewport.size()
         } else {
             self.layout_monitor
         };
@@ -1225,10 +1166,8 @@ impl eframe::App for Viewer {
         self.update_controls(ctx);
         self.inspector.poll();
         self.animate(ctx);
-        // The settings screen covers the viewer and its bars.
         let chrome = self.controls_visible && !self.settings_open;
         if self.settings_open {
-            // Only toasts about a setting belong on the settings screen.
             self.toast.take_if(|toast| !toast.keep_on_slideshow);
         }
         self.canvas(root);
@@ -1294,7 +1233,6 @@ impl eframe::App for Viewer {
 }
 
 impl Viewer {
-    /// Desktop keeps the display awake only while presenting; mobile while focused.
     fn wants_display_awake(&self, ctx: &egui::Context) -> bool {
         self.settings.prevent_display_sleep
             && if crate::app::is_mobile() {
@@ -1324,9 +1262,6 @@ fn prepare_mobile_safe_area(
     input: &mut egui::RawInput,
     physical_insets: [f32; 4],
 ) {
-    // Keep the existing native-window pointer coordinates and inset viewport.
-    // egui-winit 0.37 also supplies iOS insets: clear those every time (None
-    // retains the preceding frame), or Area/Window constraints subtract twice.
     input.safe_area_insets = Some(Default::default());
     if let Some(screen) = input.screen_rect {
         let ppp = mobile_input_scale(ctx, input);
@@ -1366,7 +1301,6 @@ fn chrome_drag(ui: &mut egui::Ui, rect: Rect) {
 }
 
 fn chrome_drag_target(ui: &mut egui::Ui, rect: Rect) -> Option<egui::Response> {
-    // Register behind the controls, so their click/drag interactions take priority.
     let response = ui.interact(
         rect,
         ui.scope_id().with("window-drag"),
@@ -1434,19 +1368,21 @@ enum NavigationStep {
     Check,
 }
 
-/// Commands that switch between single-page and two-page layouts.
 fn is_layout_command(id: &str) -> bool {
     matches!(id, "single" | "spread" | "spread-left" | "spread-right")
 }
 
-// A page limited by the width of half the monitor gets the whole canvas.
-// Only the aspect ratio matters, so OS/UI scaling does not affect grouping.
 fn width_limited(size: [u32; 2], monitor: Vec2) -> bool {
-    size[0] > 0
-        && size[1] > 0
-        && monitor.x > 0.
-        && monitor.y > 0.
-        && size[0] as f64 * monitor.y as f64 * 2. >= size[1] as f64 * monitor.x as f64
+    if size.contains(&0) || monitor.x <= 0. || monitor.y <= 0. {
+        return false;
+    }
+    let pair_width = size[0] as f64 * 2. * monitor.y as f64;
+    let available_width = size[1] as f64 * monitor.x as f64;
+    if crate::app::is_mobile() {
+        pair_width > available_width
+    } else {
+        pair_width >= available_width
+    }
 }
 
 fn adaptive_focus_span(
@@ -1460,7 +1396,6 @@ fn adaptive_focus_span(
     if len == 0 || !spread || (cover && focus == 0) || single(focus) {
         return (focus, focus);
     }
-    // Pair only within the run after the nearest preceding standalone page.
     let mut offset = (0..focus)
         .rev()
         .find(|&i| (cover && i == 0) || single(i))
@@ -1477,7 +1412,6 @@ fn adaptive_focus_span(
 }
 
 #[cfg(test)]
-// Keep the focused page as the anchor when cover, direction, or spread mode changes.
 fn next_page(focus_index: usize, len: usize, spread: bool, cover: bool, forward: bool) -> usize {
     if len == 0 {
         return 0;
@@ -1492,17 +1426,11 @@ fn next_page(focus_index: usize, len: usize, spread: bool, cover: bool, forward:
     }
 }
 
-// Match the filesystem's spelling before image and folder jobs use the path
-// as a key. Finder/Explorer can supply a different Unicode/case spelling.
-// Preserve a selected symlink entry and its neighbors, rather than opening
-// the target in a different folder. Missing paths retain their error page.
 fn normalize_open_path(path: PathBuf) -> PathBuf {
     let path = crate::core::paths::simplified(std::path::absolute(&path).unwrap_or(path));
     if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
         return path;
     }
-    // read_dir retains the supplied parent path. Only its entry name comes
-    // from the filesystem; keep parent aliases (and Windows path syntax).
     path.canonicalize()
         .ok()
         .and_then(|resolved| resolved.file_name().map(|name| path.with_file_name(name)))
@@ -1527,7 +1455,6 @@ fn refreshed_focus_index(old: &[PathBuf], focus_index: usize, new: &[PathBuf]) -
 
 fn shuffle_paths(files: &mut [PathBuf]) {
     use std::hash::BuildHasher;
-    // A fresh, independently seeded hash order for each cycle, without a new dependency.
     let previous = files.to_vec();
     let seed = std::collections::hash_map::RandomState::new();
     files.sort_by_cached_key(|path| seed.hash_one(path));
@@ -1574,8 +1501,6 @@ fn effective_keys(s: &Settings, id: &str) -> Vec<String> {
         .filter(|row| row.action == id)
         .map(|row| canonical_chord(&row.key))
         .collect();
-    // Accept a physical Ctrl+Z on Mac keyboards too. Respect custom bindings
-    // and keep the saved shortcut table portable to systems where they coincide.
     if cfg!(target_os = "macos")
         && id == "undo-trash"
         && keys.iter().any(|key| key == "Primary+Z")

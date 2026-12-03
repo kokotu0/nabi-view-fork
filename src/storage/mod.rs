@@ -23,8 +23,6 @@ pub struct Store {
     thumbnails_migrated: OnceLock<()>,
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     mobile_sources: OnceLock<PathBuf>,
-    // What this instance showed its user, which can differ from the disk
-    // after another process changes a preference.
     baseline: Mutex<Settings>,
 }
 
@@ -60,8 +58,6 @@ impl Store {
         ))
     }
 
-    /// Compatibility constructor for isolated callers. Platform hosts should
-    /// supply their OS cache directory with `in_directories_with_cache`.
     #[cfg(any(not(any(target_os = "ios", target_os = "android")), test))]
     pub fn in_directories(config: PathBuf, state: PathBuf) -> Self {
         let cache = state.join("cache");
@@ -84,8 +80,6 @@ impl Store {
         self.cache.clone()
     }
 
-    /// Mobile-only first-install defaults. An existing database (including an
-    /// intentionally empty library) is never repopulated by an app update.
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub(crate) fn initialize_photo_bookmarks(
         &self,
@@ -121,7 +115,6 @@ impl Store {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        // Library order is newest first; insert defaults in reverse display order.
         for folder in folders.iter().rev() {
             tx.execute(
                 "INSERT OR IGNORE INTO library (kind, path) VALUES (?1, ?2)",
@@ -191,8 +184,6 @@ impl Store {
             if root != path {
                 continue;
             }
-            // Match the complete source structure and a current registration;
-            // a coincidentally equal leaf filename is never sufficient.
             let current = sources.join(&id);
             if crate::core::photo_library::label(&id).is_none()
                 && crate::core::documents::source_record(&current).is_none()
@@ -205,7 +196,6 @@ impl Store {
         if changed.is_empty() {
             return Ok(());
         }
-        // VACUUM INTO takes a consistent SQLite snapshot, including WAL data.
         let backup = self
             .database
             .with_file_name("state.pre-mobile-source-v1.sqlite");
@@ -235,8 +225,6 @@ impl Store {
                 .map_err(|e| e.to_string())?;
             if let Some(other) = existing {
                 let (keep, remove) = (row.max(other), row.min(other));
-                // Preserve newest ordering and nonempty user metadata from the
-                // older duplicate when the newer row has no corresponding value.
                 tx.execute("UPDATE library SET name = COALESCE(name, (SELECT name FROM library WHERE id = ?2)),
                     image = COALESCE(image, (SELECT image FROM library WHERE id = ?2)),
                     thumbnail = CASE WHEN image IS NULL OR image = (SELECT image FROM library WHERE id = ?2)
@@ -265,8 +253,6 @@ impl Store {
         tx.commit().map_err(|e| e.to_string())
     }
 
-    /// Move only our named cache files, preserving database keys and old JPEGs
-    /// used by unavailable bookmarks. A failed copy leaves its old file intact.
     fn migrate_thumbnails(&self) -> Result<(), String> {
         if self.thumbnails_migrated.get().is_some() {
             return Ok(());
@@ -330,8 +316,6 @@ impl Store {
         Ok(loaded)
     }
 
-    /// Window geometry belongs to this device and is excluded from portable settings.
-    /// The initial read is read-only and does not create or migrate the state database.
     #[cfg(any(not(any(target_os = "ios", target_os = "android")), test))]
     pub fn load_window_size(&self) -> Result<Option<[f32; 2]>, String> {
         if !self.database.try_exists().map_err(|e| e.to_string())? {
@@ -366,7 +350,6 @@ impl Store {
         }
         fs::create_dir_all(self.database.parent().unwrap()).map_err(|e| e.to_string())?;
         let conn = Connection::open(&self.database).map_err(|e| e.to_string())?;
-        // Resize updates must not wait for another window's long database transaction.
         conn.busy_timeout(Duration::from_millis(30))
             .map_err(|e| e.to_string())?;
         conn.execute_batch(
@@ -402,8 +385,6 @@ impl Store {
         })
     }
 
-    /// An explicit shortcut edit replaces that list even when this window's
-    /// baseline already matches it. Other settings still merge independently.
     pub fn save_shortcuts(&self, settings: &Settings) -> Result<(), String> {
         let mut settings = settings.clone();
         settings.normalize();
@@ -432,8 +413,6 @@ impl Store {
         local.validate()?;
         let mut baseline = self.baseline.lock().map_err(|e| e.to_string())?;
         fs::create_dir_all(self.settings.parent().unwrap()).map_err(|e| e.to_string())?;
-        // Lock the stable companion file. Atomic replacement changes the
-        // identity of settings.json, so locking the JSON itself cannot serialize writers.
         let lock = File::options()
             .read(true)
             .write(true)
@@ -490,9 +469,6 @@ impl Store {
         let mut conn = Connection::open(&self.database).map_err(|e| e.to_string())?;
         conn.busy_timeout(Duration::from_secs(2))
             .map_err(|e| e.to_string())?;
-        // Recent folders and bookmarks share one table; `kind` is Kind::code.
-        // `image` is a path inside `path` (a folder or an archive), and
-        // `thumbnail` a cache key.
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS library (
                 id INTEGER PRIMARY KEY,
@@ -503,6 +479,9 @@ impl Store {
                 thumbnail TEXT,
                 UNIQUE(kind, path)
             );
+            CREATE TABLE IF NOT EXISTS workflow_folder (
+                id INTEGER PRIMARY KEY CHECK(id = 1), destination BLOB NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS recent_moves (
                 id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE
             );",
@@ -512,9 +491,29 @@ impl Store {
         Ok(conn)
     }
 
-    /// Regenerable thumbnails live in the OS application cache, not user state.
     pub fn thumbnail_dir(&self) -> PathBuf {
         self.cache.join("thumbnails")
+    }
+
+    pub(crate) fn workflow_folder(&self) -> Result<Option<Vec<u8>>, String> {
+        self.connection()?
+            .query_row(
+                "SELECT destination FROM workflow_folder WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn remember_workflow_folder(&self, destination: &[u8]) -> Result<(), String> {
+        self.connection()?
+            .execute(
+                "INSERT OR REPLACE INTO workflow_folder (id, destination) VALUES (1, ?1)",
+                [destination],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     pub fn record_move(&self, path: &Path, limit: usize) -> Result<(), String> {
@@ -579,15 +578,11 @@ impl Store {
         Ok(())
     }
 
-    /// Puts an opened folder at the top of the recent list. Its saved page and
-    /// thumbnail are kept; `remember_page` changes the page.
     pub fn record_folder(&self, path: &Path, limit: usize) -> Result<(), String> {
         if !RECENT_LIMIT.contains(&limit) {
             return Err("Invalid recent item limit.".into());
         }
         let path = canonical_library_folder(path)?;
-        // A selected file may grant access to that file without granting a
-        // directory listing. Its parent remains a valid recent-list identity.
         if !accessible_library_folder(&path) {
             return Err("Recent history accepts folders only.".into());
         }
@@ -604,7 +599,6 @@ impl Store {
             .optional()
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
-        // A fresh rowid gives the exact open order even within one clock tick.
         tx.execute(
             "INSERT OR REPLACE INTO library (kind, path, image, thumbnail) VALUES (?1, ?2, ?3, ?4)",
             params![kind, path, image, thumbnail],
@@ -631,15 +625,11 @@ impl Store {
         tx.commit().map_err(|e| e.to_string())?;
         #[cfg(all(target_os = "macos", not(test)))]
         for removed in evicted {
-            // Do not sweep unrelated grants: another window may have just
-            // selected a source and not painted/recorded its first image yet.
             self.forget_unused_mac_grants(&removed)?;
         }
         Ok(())
     }
 
-    /// Saves `image` as the page its recent folder reopens at and shows as its
-    /// thumbnail. Folders that are not in the recent list are left alone.
     pub fn remember_page(&self, image: &Path) -> Result<(), String> {
         let Some((folder, name)) = library::container(image) else {
             return Ok(());
@@ -647,7 +637,6 @@ impl Store {
         if !self.database.try_exists().map_err(|e| e.to_string())? {
             return Ok(());
         }
-        // A folder that has disappeared has nothing to update.
         let Ok(folder) = canonical_library_folder(&folder) else {
             return Ok(());
         };
@@ -664,8 +653,6 @@ impl Store {
         Ok(())
     }
 
-    /// Update recent/bookmark pages from one snapshot so name exchanges do not
-    /// apply the mapping twice. Folder identity and bookmark titles stay intact.
     pub(crate) fn rename_library_images(
         &self,
         renamed: &[(PathBuf, PathBuf)],
@@ -725,8 +712,6 @@ impl Store {
         tx.commit().map_err(|e| e.to_string())
     }
 
-    /// Bookmarks the folder of `image`, with that image as its thumbnail, and
-    /// returns the stored image path. A bookmarked folder is updated in place.
     pub fn add_bookmark(&self, image: &Path, name: &str) -> Result<PathBuf, String> {
         const INVALID: &str = "Bookmarks need an image inside a folder.";
         let Some((folder, file)) = library::container(image) else {
@@ -734,7 +719,6 @@ impl Store {
         };
         let folder = canonical_library_folder(&folder)?;
         let image = folder.join(&file);
-        // A page of an archive is bookmarked with the archive as its folder.
         if !accessible_library_folder(&folder)
             || !library::page_exists(&image)
             || !crate::core::media::is_supported(&image)
@@ -756,7 +740,6 @@ impl Store {
         Ok(image)
     }
 
-    /// The title of the bookmark for `folder`, if it is bookmarked.
     pub fn bookmark_title(&self, folder: &Path) -> Result<Option<String>, String> {
         if !self.database.try_exists().map_err(|e| e.to_string())? {
             return Ok(None);
@@ -776,7 +759,6 @@ impl Store {
         Ok(name.map(|name| name.unwrap_or_else(|| library::folder_name(&folder))))
     }
 
-    /// Renames a bookmark by its stored path; an empty name shows the folder name.
     pub fn rename_bookmark(&self, folder: &Path, name: &str) -> Result<(), String> {
         self.connection()?
             .execute(
@@ -791,7 +773,6 @@ impl Store {
         Ok(())
     }
 
-    /// Records the thumbnail written for an entry, so pruning keeps it.
     pub fn set_thumbnail(&self, kind: Kind, folder: &Path, key: &str) -> Result<(), String> {
         if !library::is_thumbnail_key(key) {
             return Err("Invalid thumbnail name.".into());
@@ -807,8 +788,6 @@ impl Store {
         Ok(())
     }
 
-    /// A mobile source directory identifies a provider selection. Its local
-    /// marker can disappear independently of the user's documents or photos.
     pub(crate) fn library_source_missing(&self, folder: &Path) -> bool {
         #[cfg(any(target_os = "ios", all(test, not(target_os = "android"))))]
         if crate::core::documents::source_identity(folder).is_some() {
@@ -827,8 +806,6 @@ impl Store {
         crate::platform::library_path::is_missing(folder)
     }
 
-    /// Recent folders, then bookmarks, each newest first. Remove entries for
-    /// missing containers and keep temporarily unreadable ones in both lists.
     pub fn library(&self) -> Result<Vec<Entry>, String> {
         self.migrate_thumbnails()?;
         if !self.database.try_exists().map_err(|e| e.to_string())? {
@@ -874,7 +851,6 @@ impl Store {
                 .map_err(|e| e.to_string())?
         };
 
-        // Check access only when loading the list, not on every rendered frame.
         let mut entries = Vec::with_capacity(rows.len());
         let mut missing = Vec::new();
         for (id, kind, path, image, name, thumbnail) in rows {
@@ -906,7 +882,6 @@ impl Store {
                 })
                 .map(|image| folder.join(image))
                 .filter(|image| protected || mobile_source || library::page_exists(image));
-            // An archive whose file list cannot be read still opens by itself.
             let image = saved
                 .or_else(|| library::first_image(&folder))
                 .or_else(|| library::is_archive_file(&folder).then(|| folder.clone()));
@@ -927,13 +902,10 @@ impl Store {
                 thumbnail: thumbnail.filter(|key| library::is_thumbnail_key(key)),
             });
         }
-        // Do not hold a database write lock while checking filesystem access.
         if !missing.is_empty() {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| e.to_string())?;
-            // Another window can reopen a restored folder or update a bookmark
-            // in place. Leave a changed database for the next fresh list scan.
             if data_version(&tx)? == snapshot_version {
                 for (id, path) in missing {
                     tx.execute(
@@ -948,7 +920,6 @@ impl Store {
         Ok(entries)
     }
 
-    /// Recent folders only, newest first.
     #[cfg(test)]
     pub fn recent(&self) -> Result<Vec<PathBuf>, String> {
         Ok(self
@@ -961,7 +932,6 @@ impl Store {
 
     pub fn remove_entry(&self, kind: Kind, path: &Path) -> Result<(), String> {
         if self.database.try_exists().map_err(|e| e.to_string())? {
-            // Use the stored path verbatim: missing folders must also be removable.
             self.connection()?
                 .execute(
                     "DELETE FROM library WHERE kind = ?1 AND path = ?2",
@@ -981,7 +951,6 @@ impl Store {
         crate::platform::mac_access::forget(removed, &retained)
     }
 
-    /// Clears the recent list and its thumbnails; bookmarks stay.
     pub fn clear_recent(&self) -> Result<(), String> {
         if self.database.try_exists().map_err(|e| e.to_string())? {
             self.connection()?
@@ -993,9 +962,6 @@ impl Store {
         self.prune_thumbnails(Duration::ZERO)
     }
 
-    /// Deletes device-local state: recent folders and their thumbnails, move
-    /// destinations and window size. Bookmarks, which the user curates, and
-    /// portable preferences in settings.json are left untouched.
     pub fn clear_data(&self) -> Result<(), String> {
         if self.database.try_exists().map_err(|e| e.to_string())? {
             self.connection()?
@@ -1003,6 +969,7 @@ impl Store {
                     "BEGIN;
                     DELETE FROM library WHERE kind = {};
                     DELETE FROM recent_moves;
+                    DELETE FROM workflow_folder;
                     DROP TABLE IF EXISTS window_state;
                     COMMIT;",
                     Kind::Recent.code()
@@ -1014,8 +981,6 @@ impl Store {
         self.prune_thumbnails(Duration::ZERO)
     }
 
-    /// Deletes cached thumbnails that no entry uses. Files younger than `grace`
-    /// stay, since another window may be about to record them.
     pub fn prune_thumbnails(&self, grace: Duration) -> Result<(), String> {
         self.migrate_thumbnails()?;
         let files = match fs::read_dir(self.thumbnail_dir()) {
@@ -1040,7 +1005,6 @@ impl Store {
         for file in files.flatten() {
             let name = file.file_name();
             let name = name.to_string_lossy();
-            // Only touch files this cache writes: thumbnails and interrupted temporary files.
             match library::thumbnail_key_of_file(&name) {
                 Some(key) if used.contains(key) => continue,
                 Some(_) => {}
@@ -1057,14 +1021,12 @@ impl Store {
                     continue;
                 }
             }
-            // Another window may have removed it first.
             let _ = fs::remove_file(file.path());
         }
         Ok(())
     }
 }
 
-/// Versions before bookmarks kept recent folders in their own table.
 fn migrate_recent_folders(conn: &mut Connection) -> Result<(), String> {
     const LEGACY: &str =
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='recent_folders')";
@@ -1077,12 +1039,10 @@ fn migrate_recent_folders(conn: &mut Connection) -> Result<(), String> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    // Another window may have finished the migration while this one waited.
     let legacy: bool = tx
         .query_row(LEGACY, [], |row| row.get(0))
         .map_err(|e| e.to_string())?;
     if legacy {
-        // Ascending inserts keep the newest-first order of the old row ids.
         tx.execute_batch(&format!(
             "INSERT OR IGNORE INTO library (kind, path)
                 SELECT {}, path FROM recent_folders ORDER BY id;
@@ -1094,10 +1054,6 @@ fn migrate_recent_folders(conn: &mut Connection) -> Result<(), String> {
     tx.commit().map_err(|e| e.to_string())
 }
 
-/// Rewrites history saved with Windows verbatim prefixes (`\\?\C:\…`) to the
-/// spelling shown to the user, so display, removal and deduplication agree.
-/// When the plain spelling is already stored, the newer record is kept.
-/// Paths are unique within `group`, a column or a constant for one group.
 fn simplify_stored_paths(conn: &mut Connection, table: &str, group: &str) -> Result<(), String> {
     if !cfg!(windows) {
         return Ok(());
@@ -1121,7 +1077,6 @@ fn simplify_stored_paths(conn: &mut Connection, table: &str, group: &str) -> Res
     let changed: Vec<_> = rows
         .into_iter()
         .filter_map(|(id, stored, scope)| {
-            // Corrupt rows are reported by the caller's own read.
             let path = decode_path(stored.clone()).ok()?;
             let plain = encode_path(&crate::core::paths::simplified(path));
             (plain != stored).then_some((id, stored, plain, scope))
@@ -1132,7 +1087,6 @@ fn simplify_stored_paths(conn: &mut Connection, table: &str, group: &str) -> Res
     }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     for (id, stored, plain, scope) in changed {
-        // Keep whichever record of the same folder was used most recently.
         tx.execute(
             &format!("DELETE FROM {table} WHERE {group} = ?3 AND path = ?1 AND id < ?2"),
             params![plain, id, scope],
@@ -1143,7 +1097,6 @@ fn simplify_stored_paths(conn: &mut Connection, table: &str, group: &str) -> Res
             params![plain, id],
         )
         .map_err(|e| e.to_string())?;
-        // Ignored above because a newer plain record exists: drop this one.
         tx.execute(
             &format!("DELETE FROM {table} WHERE id = ?1 AND path = ?2"),
             params![id, stored],
@@ -1192,8 +1145,6 @@ fn canonical_library_folder(path: &Path) -> Result<PathBuf, String> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn mac_grant_references(database: &Path) -> Option<Vec<PathBuf>> {
-    // Registry callback: raw read-only SQLite only, with no Store initialization
-    // or permission callbacks. A busy/corrupt DB keeps the permission record.
     match database.try_exists() {
         Ok(false) => return Some(Vec::new()),
         Err(_) => return None,
@@ -1230,19 +1181,18 @@ fn accessible_library_folder(path: &Path) -> bool {
     path.is_dir() || library::is_archive_file(path)
 }
 
-// Paths are machine-local state. Preserve filenames that cannot be represented by UTF-8.
 #[cfg(unix)]
-fn encode_path(path: &Path) -> Vec<u8> {
+pub(crate) fn encode_path(path: &Path) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
     path.as_os_str().as_bytes().to_vec()
 }
 #[cfg(unix)]
-fn decode_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
+pub(crate) fn decode_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     Ok(PathBuf::from(OsString::from_vec(bytes)))
 }
 #[cfg(windows)]
-fn encode_path(path: &Path) -> Vec<u8> {
+pub(crate) fn encode_path(path: &Path) -> Vec<u8> {
     use std::os::windows::ffi::OsStrExt;
     path.as_os_str()
         .encode_wide()
@@ -1250,7 +1200,7 @@ fn encode_path(path: &Path) -> Vec<u8> {
         .collect()
 }
 #[cfg(windows)]
-fn decode_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
+pub(crate) fn decode_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     let pairs = bytes.chunks_exact(2);
     if !pairs.remainder().is_empty() {

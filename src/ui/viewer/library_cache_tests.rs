@@ -93,8 +93,6 @@ fn reopening_library_reuses_texture_in_first_frame_and_rechecks_image_key() {
         assert_eq!(app.cache_bytes(), 8 * 4 * 4);
 
         if mobile {
-            // Mobile recent is now explicit home navigation. The library's
-            // close control still returns to the retained viewer.
             app.library.open = false;
         } else {
             app.run("open", &ctx);
@@ -125,16 +123,12 @@ fn reopening_library_reuses_texture_in_first_frame_and_rechecks_image_key() {
             app.run("open", &ctx);
         }
         draw(&mut app, &ctx, &mut time);
-        // Different dimensions guarantee a changed file size and thumbnail key,
-        // even on filesystems with coarse modification timestamp precision.
         image::RgbImage::from_pixel(31, 17, image::Rgb([30, 180, 80]))
             .save(&image)
             .unwrap();
         let changed_key = library::thumbnail_key(&image).unwrap();
         assert_ne!(original_key, changed_key);
         app.run("open", &ctx);
-        // The old representative may remain in the row while the changed image
-        // is read. It must neither occupy the new key nor prevent its request.
         let deadline = Instant::now() + Duration::from_secs(8);
         let changed = loop {
             let output = draw(&mut app, &ctx, &mut time);
@@ -394,14 +388,11 @@ fn library_completed_bursts_obey_count_and_memory_limits() {
 
     app.library.clear_thumbnails();
     app.settings.cache_memory_mb = 32;
-    // Accepted legacy cache entries can be larger than freshly made 256px
-    // thumbnails, so a texture count alone is not a sufficient memory bound.
     app.library.thumbnails.worker = Some(ready_worker(12, 1024));
     app.poll_library_thumbnails(&ctx);
     assert!(app.cache_bytes() <= 32 * 1024 * 1024);
     assert_eq!(app.library.thumbnails.textures.len(), 8);
 
-    // LRU retention uses the latest frame that actually displayed the row.
     let newest = "ready-007";
     app.library.thumbnails.textures.get_mut(newest).unwrap().1 = 100;
     app.library.trim_thumbnails(4 * 1024 * 1024);
@@ -522,14 +513,11 @@ fn library_waits_for_memory_without_redecoding_rejected_thumbnails() {
     app.request_thumbnails(&ctx, &[0]);
     assert!(app.library.thumbnails.worker.is_none());
 
-    // A few spare bytes are not enough to reserve a normal thumbnail either.
     pin(&mut app, 4095);
     assert!(app.cache_bytes() < app.cache_budget());
     app.request_thumbnails(&ctx, &[0]);
     assert!(app.library.thumbnails.worker.is_none());
 
-    // The page may grow after a request was queued. Legacy cached thumbnails
-    // can also exceed the usual reservation; retain only their required size.
     pin(&mut app, 3968);
     assert_eq!(app.cache_budget() - app.cache_bytes(), 1024 * 1024);
     let (requests, requested) = mpsc::channel();
@@ -629,8 +617,6 @@ fn new_visible_rows_reclaim_offscreen_thumbnails_then_neighbor_images() {
         }
         assert_eq!(app.cache_bytes(), app.cache_budget());
 
-        // The new row precedes a cached visible row. Collect every visible key
-        // before eviction, rather than accidentally evicting a later row.
         app.request_thumbnails(&ctx, &[0, 1]);
         let key = library::thumbnail_key(&image).unwrap();
         assert!(app.library.thumbnails.requested.contains(&key));

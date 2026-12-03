@@ -1,14 +1,10 @@
-//! Optional formats use the system's installed WIC codecs on Windows.
 
-/// Upright pixels scaled while decoding, with the upright original size.
 pub struct Scaled {
     pub image: image::RgbaImage,
     pub original: [u32; 2],
-    /// Embedded profile still to apply; None means the pixels are sRGB.
     pub icc: Option<Vec<u8>>,
 }
 
-/// Output size for a `w` x `h` source within `max_side` and `max_pixels`.
 #[cfg(windows)]
 fn scaled_size(w: u32, h: u32, max_side: u32, max_pixels: u64) -> [u32; 2] {
     let scale = (f64::from(max_side) / f64::from(w.max(h)))
@@ -20,9 +16,6 @@ fn scaled_size(w: u32, h: u32, max_side: u32, max_pixels: u64) -> [u32; 2] {
     ]
 }
 
-/// WIC's own decode-time scaling (the JPEG codec scales in the DCT), then
-/// EXIF orientation from metadata. None when no installed codec reads it.
-/// COM and the factory are created once per worker thread.
 #[cfg(windows)]
 pub fn decode_scaled(
     path: &std::path::Path,
@@ -44,8 +37,6 @@ pub fn decode_scaled(
     }
     thread_local! {
         static WIC: (Com, Option<IWICImagingFactory>) = unsafe {
-            // S_OK and S_FALSE both need a matching uninitialize; a thread
-            // already in another apartment can still use the in-process factory.
             let initialized = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
             (
                 Com(initialized),
@@ -72,11 +63,9 @@ pub fn decode_scaled(
         if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 256_000_000 {
             return Err("Image dimensions exceed the decoding limit.".into());
         }
-        // CMYK needs its own conversion; the Rust decoders handle it.
         if frame.GetPixelFormat().ok() == Some(GUID_WICPixelFormat32bppCMYK) {
             return Ok(None);
         }
-        // WIC does not color-manage: hand the embedded profile to the caller.
         let icc = (|| {
             let mut count = 0;
             frame.GetColorContexts(&mut [], &mut count).ok()?;
@@ -216,8 +205,6 @@ pub fn decode(path: &std::path::Path) -> Result<image::DynamicImage, String> {
         ))
     }
 }
-/// ImageIO's thumbnail path scales while decoding and applies the EXIF
-/// transform; pixels are drawn once into a Rust buffer in sRGB.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub fn decode_scaled(
     path: &std::path::Path,
@@ -253,7 +240,6 @@ pub fn decode_scaled(
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let mut target = Target {
         buffer: Vec::new(),
-        // ImageIO rounds its longest edge; allow a sliver over the budget.
         limit: usize::try_from(max_pixels.saturating_mul(4).saturating_add(max_pixels / 25))
             .unwrap_or(usize::MAX),
     };

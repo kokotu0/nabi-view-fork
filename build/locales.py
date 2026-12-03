@@ -116,8 +116,6 @@ def apple_resources(destination, ios):
         catalog = read_catalog(ROOT / f"locales/{entry['code']}.json")
         directory = destination / f"{entry['code']}.lproj"
         directory.mkdir(parents=True, exist_ok=True)
-        # A strings table is a property-list dictionary; XML preserves every
-        # script without hand-escaped Objective-C string literals.
         values = dict.fromkeys(('CFBundleDisplayName', 'CFBundleName'), catalog['app-name-ios' if ios else 'app-name'])
         if ios:
             values['NSPhotoLibraryUsageDescription'] = catalog['photo-access-purpose'].replace(

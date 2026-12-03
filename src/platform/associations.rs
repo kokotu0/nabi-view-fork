@@ -1,4 +1,3 @@
-//! OS-owned associations, queried off the UI thread.
 #[cfg(any(windows, target_os = "linux"))]
 use std::process::Command;
 use std::{collections::HashMap, sync::mpsc};
@@ -117,8 +116,6 @@ fn is_default(ext: &str) -> Option<bool> {
 }
 #[cfg(windows)]
 fn connect(_: &str) -> Result<(), String> {
-    // MSIX owns the association registrations and removes them on uninstall.
-    // Do not register a version-specific WindowsApps executable in HKCU.
     if has_package_identity()? {
         return open_default_apps("ms-settings:defaultapps");
     }
@@ -207,8 +204,8 @@ fn has_package_identity() -> Result<bool, String> {
     }
     let mut length = 0;
     match unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) } {
-        0 | 122 => Ok(true), // ERROR_INSUFFICIENT_BUFFER: identity exists.
-        15700 => Ok(false),  // APPMODEL_ERROR_NO_PACKAGE: portable build.
+        0 | 122 => Ok(true),
+        15700 => Ok(false),
         error => Err(format!("Could not query Windows package identity: {error}")),
     }
 }

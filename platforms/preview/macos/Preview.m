@@ -97,6 +97,5 @@ static NSImage *decode(NSURL *url, uint32_t side) {
 @end
 #endif
 
-// The same entry point is supplied by Xcode for NSExtension principal objects.
 extern int NSExtensionMain(int argc, const char *argv[]);
 int main(int argc, const char *argv[]) { return NSExtensionMain(argc, argv); }

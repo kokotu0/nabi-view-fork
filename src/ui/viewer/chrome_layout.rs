@@ -1,6 +1,5 @@
 use super::*;
 
-/// Shared safe-window rectangles for painting, fitting and hit testing.
 pub(super) struct ChromeLayout {
     pub canvas: Rect,
     pub thumbnails: Rect,
@@ -55,8 +54,6 @@ impl Viewer {
                 if visible.width() >= nominal.width() {
                     return visible;
                 }
-                // A window control can cover the outside of a rail. Move the
-                // whole rail into a free strip, keeping the middle third for the photo.
                 let mut corridor = nominal;
                 if left {
                     corridor.max.x = screen.left() + third;
@@ -94,7 +91,6 @@ impl Viewer {
 #[derive(Default)]
 pub(super) struct ThumbnailViewport {
     pub visible: std::ops::Range<usize>,
-    /// A finger may scroll away from the current page until navigation changes it.
     pub side_anchor: Option<(std::ops::RangeInclusive<usize>, PathBuf)>,
     pub scroll_offset: f32,
     pub height: f32,

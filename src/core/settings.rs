@@ -1,13 +1,10 @@
-//! Portable settings schema; no UI or persistence handles.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 const VERSION: u32 = 1;
 pub(crate) const MAX_RECENT: usize = 500;
-/// Allowed values, shared by validation, the settings screen and commands.
 pub(crate) const RECENT_LIMIT: RangeInclusive<usize> = 1..=MAX_RECENT;
-/// Every duration setting is in milliseconds and moves in 0.1 s steps.
 pub(crate) const TIME_MS: RangeInclusive<u32> = 100..=100_000;
 pub(crate) const TIME_STEP_MS: u32 = 100;
 pub(crate) const SMALL_IMAGE_PERCENT: RangeInclusive<u32> = 50..=2000;
@@ -17,7 +14,6 @@ pub(crate) const DISK_CACHE_MB: RangeInclusive<u32> = 32..=16_384;
 pub(crate) const METADATA_FONT_SIZE: RangeInclusive<u32> = 10..=32;
 pub(crate) const SORT_BY: &[&str] = &["natural", "name", "modified", "size"];
 pub(crate) const VIEW_MODES: &[&str] = &["fit", "fill", "actual", "width", "height"];
-/// Shortcut rows, and the length of each command ID and chord.
 pub(crate) const MAX_SHORTCUTS: usize = 256;
 const MAX_SHORTCUT_TEXT: usize = 128;
 
@@ -33,8 +29,6 @@ fn default_metadata_font_size() -> u32 {
 fn default_disk_cache_enabled() -> bool {
     true
 }
-/// Desktops keep room for screen-sized entries of several folders; phones
-/// share less storage.
 fn default_disk_cache_mb() -> u32 {
     if cfg!(any(target_os = "ios", target_os = "android")) {
         1024
@@ -96,25 +90,21 @@ pub struct KeyboardShortcut {
     pub key: String,
 }
 
-/// Wheel gestures either turn pages or zoom.
-pub(crate) const WHEEL_ACTIONS: &[&str] = &["page", "zoom", "none"];
-/// Primary-button drags either move the window or pan the image. A pan that
-/// starts on the background instead of an image moves the window.
+pub(crate) const WHEEL_ACTIONS: &[&str] = &["page", "select-page", "zoom", "none"];
 pub(crate) const DRAG_ACTIONS: &[&str] = &["window", "pan", "none"];
-/// Clicks open the menu, do nothing, or run any command ID.
 pub(crate) const CLICK_MENU: &str = "menu";
 pub(crate) const MOUSE_NONE: &str = "none";
 
-/// Desktop mouse gestures. "Primary" is Ctrl on Windows/Linux and ⌘ on macOS.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MouseSettings {
     pub wheel: String,
     pub primary_wheel: String,
+    #[serde(default)]
+    pub shift_wheel: String,
     pub reverse_wheel: bool,
     pub right_click: String,
     pub middle_click: String,
-    /// Left-button double click.
     pub double_click: String,
     pub back_button: String,
     pub forward_button: String,
@@ -126,7 +116,8 @@ impl Default for MouseSettings {
     fn default() -> Self {
         Self {
             wheel: "zoom".into(),
-            primary_wheel: MOUSE_NONE.into(),
+            primary_wheel: "page".into(),
+            shift_wheel: "select-page".into(),
             reverse_wheel: false,
             right_click: "open".into(),
             middle_click: CLICK_MENU.into(),
@@ -147,9 +138,11 @@ pub(crate) fn valid_click_action(action: &str) -> bool {
 }
 
 impl MouseSettings {
-    /// Unknown values (from a newer or hand-edited file) fall back per gesture.
     pub(crate) fn normalize(&mut self) {
         let defaults = Self::default();
+        if self.shift_wheel.is_empty() && self.primary_wheel == MOUSE_NONE {
+            self.primary_wheel.clone_from(&defaults.primary_wheel);
+        }
         for (value, default, allowed) in [
             (&mut self.wheel, defaults.wheel, WHEEL_ACTIONS),
             (
@@ -157,6 +150,7 @@ impl MouseSettings {
                 defaults.primary_wheel,
                 WHEEL_ACTIONS,
             ),
+            (&mut self.shift_wheel, defaults.shift_wheel, WHEEL_ACTIONS),
             (&mut self.drag, defaults.drag, DRAG_ACTIONS),
             (&mut self.primary_drag, defaults.primary_drag, DRAG_ACTIONS),
         ] {
@@ -186,7 +180,6 @@ impl MouseSettings {
     }
 }
 
-/// Mobile gestures are stored separately from desktop mouse bindings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TouchSettings {
@@ -254,7 +247,6 @@ pub struct Settings {
     pub flip_horizontal: bool,
     #[serde(default)]
     pub flip_vertical: bool,
-    /// Clockwise display rotation in quarter turns; source pixels stay unchanged.
     #[serde(default)]
     pub rotation_quarter_turns: u8,
     #[serde(default)]
@@ -276,7 +268,6 @@ pub struct Settings {
     pub disk_cache_enabled: bool,
     #[serde(default = "default_disk_cache_mb")]
     pub disk_cache_mb: u32,
-    /// Phone screen orientation lock: auto, portrait or landscape.
     #[serde(default = "default_orientation")]
     pub orientation: String,
     #[serde(default = "default_slide")]
@@ -295,7 +286,6 @@ pub struct Settings {
     pub cache_memory_mb: u32,
     pub remember_recent: bool,
     pub recent_limit: usize,
-    /// Prepare bookmarked and recent folders' pages on disk while idle.
     #[serde(default = "default_prefill_library")]
     pub prefill_library: bool,
     #[serde(default = "default_recent_moves")]
@@ -394,7 +384,6 @@ fn is_settings_ctrl_s(row: &KeyboardShortcut) -> bool {
 
 impl Settings {
     pub(crate) fn normalize(&mut self) {
-        // Every load, save and import path normalizes here first.
         self.mouse.normalize();
         self.touch.normalize();
         if self.keyboard_shortcuts.is_none() {
@@ -412,8 +401,6 @@ impl Settings {
             );
         }
         if let Some(rows) = &mut self.keyboard_shortcuts {
-            // Older default lists placed the library key after the folder key.
-            // Keep those lists recognizable by the earlier default migrations.
             if let Some(at) = rows.windows(3).position(|r| {
                 r[0].action == "open"
                     && r[0].key == "Primary+O"
@@ -438,7 +425,6 @@ impl Settings {
             current_defaults.retain(|row| row.action != "select-all");
         }
         if !self.transform_shortcuts_migrated {
-            // Older upgrades must still recognize the pre-rotation defaults.
             current_defaults.retain(|row| row.action != "rotate-right");
             for row in &mut current_defaults {
                 match row.action.as_str() {
@@ -448,7 +434,6 @@ impl Settings {
                 }
             }
         } else if !self.transform_rty_shortcuts_migrated {
-            // The first rotation release used T/Y/U before the R/T/Y revision.
             for row in &mut current_defaults {
                 match row.action.as_str() {
                     "rotate-right" => row.key = "T".into(),
@@ -472,7 +457,6 @@ impl Settings {
             current_defaults.retain(|row| row.action != "bookmark");
         }
         let mut defaults = current_defaults.clone();
-        // Run earlier upgrades against the historical defaults first.
         if !self.trash_shortcut_migrated {
             for row in &mut defaults {
                 if row.action == "trash" && row.key == "Primary+E" {
@@ -480,8 +464,6 @@ impl Settings {
                 }
             }
         }
-        // Earlier migrations must compare against the defaults that existed
-        // before the slideshow interval commands were added.
         let previous_defaults: Vec<_> = defaults
             .iter()
             .filter(|r| {
@@ -494,7 +476,6 @@ impl Settings {
             .cloned()
             .collect();
         if !self.help_shortcut_migrated {
-            // Preserve custom/empty lists and never reclaim a deleted help binding.
             for without_close_all in [false, true] {
                 if without_close_all && self.close_all_shortcut_migrated {
                     continue;
@@ -517,8 +498,6 @@ impl Settings {
             self.help_shortcut_migrated = true;
         }
         if !self.close_all_shortcut_migrated {
-            // Upgrade only an untouched previous default list. Custom/empty
-            // bindings keep their meaning, and later deletion stays deleted.
             let previous: Vec<_> = previous_defaults
                 .iter()
                 .filter(|r| r.action != "close-all")
@@ -536,8 +515,6 @@ impl Settings {
             self.slideshow_shortcuts_migrated = true;
         }
         if !self.trash_shortcut_migrated {
-            // Only untouched defaults are upgraded; preserve edits, conflicts,
-            // removed bindings and deliberately empty lists.
             if self.keyboard_shortcuts.as_ref() == Some(&defaults) {
                 self.keyboard_shortcuts = Some(current_defaults);
             }
@@ -559,8 +536,6 @@ impl Settings {
             self.move_shortcut_migrated = true;
         }
         if !self.settings_shortcut_migrated {
-            // Add Ctrl+S beside the existing settings binding only while that
-            // chord is still free; empty lists stay deliberately empty.
             let chord = crate::core::commands::canonical_chord(SETTINGS_CTRL_S);
             if let Some(rows) = &mut self.keyboard_shortcuts
                 && !rows.is_empty()
@@ -568,7 +543,6 @@ impl Settings {
                     .iter()
                     .any(|row| crate::core::commands::canonical_chord(&row.key) == chord)
             {
-                // Keep the default order: right after the existing settings key.
                 let at = rows
                     .iter()
                     .rposition(|row| row.action == "settings")
@@ -584,8 +558,6 @@ impl Settings {
             self.settings_shortcut_migrated = true;
         }
         if !self.bookmark_shortcut_migrated {
-            // Add B for bookmarks only while that key is free; empty lists stay
-            // deliberately empty and a removed binding is never restored.
             if !crate::core::NATIVE_MOBILE
                 && let Some(rows) = &mut self.keyboard_shortcuts
                 && !rows.is_empty()
@@ -593,7 +565,6 @@ impl Settings {
                     .iter()
                     .any(|row| row.action == "bookmark" || row.key == "B")
             {
-                // Keep the default order after the Open and folder bindings.
                 let at = rows
                     .iter()
                     .rposition(|row| matches!(row.action.as_str(), "open" | "folder"))
@@ -613,8 +584,6 @@ impl Settings {
                 && !rows.is_empty()
             {
                 for action in ["page-prev", "page-next"] {
-                    // Preserve an existing assignment for the command, and add
-                    // only unclaimed chords. Empty/deleted lists stay empty.
                     if rows.iter().any(|row| row.action == action) {
                         continue;
                     }
@@ -673,9 +642,6 @@ impl Settings {
                 if *rows == previous {
                     *rows = defaults;
                 } else {
-                    // The requested new bindings replace these three chords
-                    // once, including existing conflicts. Keep unrelated edits
-                    // and alternate bindings; deliberately empty lists stay empty.
                     let mut upgraded = rows.clone();
                     upgraded.retain(|row| {
                         !matches!(row.key.as_str(), "R" | "T" | "Y")
@@ -690,8 +656,6 @@ impl Settings {
                     if upgraded.len() <= MAX_SHORTCUTS {
                         *rows = upgraded;
                     } else {
-                        // A full custom list must not lose unrelated bindings
-                        // or permanently install only part of this key group.
                         complete = false;
                     }
                 }
@@ -786,7 +750,6 @@ impl Settings {
         }
         let text_ok =
             |text: &str| text.len() <= MAX_SHORTCUT_TEXT && !text.chars().any(char::is_control);
-        // The legacy map may hold an empty chord for an unbound command.
         let legacy_ok = self.shortcuts.len() <= MAX_SHORTCUTS
             && self
                 .shortcuts

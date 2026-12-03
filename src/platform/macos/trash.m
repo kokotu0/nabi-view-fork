@@ -22,7 +22,6 @@ bool nabi_restore_file(const char *path, const char *original, char **error) {
         NSURL *source = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
         NSURL *destination = [NSURL fileURLWithFileSystemRepresentation:original isDirectory:NO relativeToURL:nil];
         NSError *failure = nil;
-        // NSFileManager move fails when the destination exists; never replace it.
         BOOL ok = [[NSFileManager defaultManager] moveItemAtURL:source toURL:destination error:&failure];
         if (!ok) *error = strdup((failure.localizedDescription ?: @"Could not restore the file.").UTF8String);
         return ok;

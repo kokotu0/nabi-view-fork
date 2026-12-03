@@ -77,7 +77,6 @@ fn immersive_controls_overlay_the_image_and_hide_after_pointer_leaves() {
         "Revealing controls resized the image"
     );
 
-    // Moving from the activation strip onto the toolbar must not dismiss it.
     window.pointer(500., 25.);
     window.draw(None);
     assert!(window.titlebar_visible());
@@ -85,7 +84,6 @@ fn immersive_controls_overlay_the_image_and_hide_after_pointer_leaves() {
     window.time += 0.06;
     window.draw(None);
     assert!(!window.titlebar_visible());
-    // The full thumbnail region reveals and holds the same chrome.
     for (x, y) in [(10., 640.), (540., 670.), (1060., 710.)] {
         window.pointer(x, y);
         window.draw(None);
@@ -189,7 +187,6 @@ fn dragging_letterbox_or_photo_moves_the_window_without_panning() {
         before.1.center().y,
     );
     assert!(before.0.contains(margin) && !before.1.contains(margin));
-    // Crossing between the letterbox and photo must keep moving the window.
     assert!(
         window.drag_pointer(margin, before.1.center() - margin),
         "Letterbox drag crossing onto the photo did not request window movement"
@@ -226,7 +223,6 @@ fn modified_drag_moves_the_photo_without_moving_the_window() {
     ] {
         let mut window = TestWindow::sample_with_modifier_gestures();
         window.wait_for("");
-        // The 900×1180 sample exceeds the canvas at actual size and can pan.
         window.draw(Some(Key::Num1));
         window.draw(None);
         let before = window.photo_rects();
@@ -242,7 +238,6 @@ fn modified_drag_moves_the_photo_without_moving_the_window() {
             "Panning continued after release"
         );
 
-        // Fullscreen still allows image panning, though native window dragging is disabled.
         window.draw(Some(Key::F));
         let before = window.photo_rects();
         assert!(!window.drag_pointer_with_modifiers(before.0.center(), -delta, modifiers));
@@ -272,7 +267,6 @@ fn image_drag_keeps_its_mode_when_the_modifier_is_released() {
         }],
         modifiers,
     );
-    // Include sub-threshold movement: the entire drag displacement must be preserved.
     window.pointer(start.x + 1., start.y);
     window.pointer(start.x + 60., start.y + 20.);
     assert!(!window.started_window_drag());
@@ -341,7 +335,6 @@ fn returning_to_window_cancels_an_interrupted_image_drag() {
         window.draw(None);
         let before = window.photo_rects();
 
-        // Native window interactions can consume the release outside the viewport.
         window.focused = !lose_focus;
         window.draw_events(
             if lose_focus {
@@ -363,7 +356,6 @@ fn returning_to_window_cancels_an_interrupted_image_drag() {
         window.click(start - egui::vec2(100., 60.));
         assert_eq!(window.photo_rects(), before);
 
-        // A fresh modified drag still works from its new press position.
         let delta = egui::vec2(25., 12.);
         assert!(!window.drag_pointer_with_modifiers(start, delta, modifiers));
         assert_eq!(window.photo_rects().1, before.1.translate(delta));
@@ -384,8 +376,6 @@ fn leaving_and_reentering_in_one_frame_does_not_keep_the_old_click_target() {
         pressed,
         modifiers: egui::Modifiers::NONE,
     };
-    // The old control never receives its mouse-up. All subsequent native events
-    // may be delivered in one redraw when the viewer becomes active again.
     window.draw_events(
         vec![Event::PointerMoved(old), button(old, true)],
         egui::Modifiers::NONE,
@@ -509,7 +499,6 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("01 Alpine Light.png");
-    // Inspect final icon colors after the Area's appearance animation settles.
     window.time += 0.25;
     window.draw(None);
     let names = ["pin", "open", "menu", "close"];
@@ -647,7 +636,6 @@ fn escape_closes_only_the_active_dialog_or_the_unblocked_viewer() {
             .any(|c| matches!(c, egui::ViewportCommand::Close))
     );
     assert!(!window.draw(None).0.contains("Language"));
-    // Settings removes the chrome Areas; returning starts their fade-in again.
     window.time += 0.25;
     window.draw(None);
     assert_eq!(focused_thumbnail_pages(&window), [1]);
@@ -687,8 +675,6 @@ fn escape_closes_only_the_active_dialog_or_the_unblocked_viewer() {
     window.draw(None);
     assert!(window.menu_tile("open").is_none());
 
-    // Metadata and fullscreen are viewer states, not blocking dialogs. Esc
-    // must close the viewer even when both are active.
     window.draw(Some(Key::I));
     window.wait_for("314159");
     window.draw(Some(Key::F));
@@ -715,7 +701,6 @@ fn zoom_percent_edits_absolute_scale_and_preserves_input_focus() {
     window.click(zoom_widget(&window, "zoom-value").rect.center());
     assert!(zoom_widget(&window, "zoom-input").has_focus());
     replace_zoom_text(&mut window, "123.45");
-    // Arrow keys edit the number without advancing to another file.
     window.draw(Some(Key::ArrowLeft));
     window.draw(Some(Key::ArrowRight));
     window.draw(Some(Key::Enter));
@@ -726,7 +711,6 @@ fn zoom_percent_edits_absolute_scale_and_preserves_input_focus() {
 
     window.click(zoom_widget(&window, "zoom-value").rect.center());
     replace_zoom_text(&mut window, "200");
-    // The editor keeps chrome visible even after the pointer leaves its reveal zone.
     window.pointer(800., 400.);
     window.time += 1.;
     window.draw(None);
@@ -777,14 +761,14 @@ fn zoom_percent_rejects_invalid_values_and_clamps_buttons_at_limits() {
     window.draw(Some(Key::Enter));
     window.draw(None);
     assert_photo_scale(&window, 0.2);
-    window.click(window.label_position("−"));
+    window.click(window.titlebar_icon("zoom-out").rect.center());
     assert_photo_scale(&window, 0.2);
     window.click(zoom_widget(&window, "zoom-value").rect.center());
     replace_zoom_text(&mut window, "3000.00");
     window.draw(Some(Key::Enter));
     window.draw(None);
     assert_photo_scale(&window, 30.);
-    window.click(window.label_position("+"));
+    window.click(window.titlebar_icon("zoom-in").rect.center());
     assert_photo_scale(&window, 30.);
 }
 
@@ -794,9 +778,9 @@ fn bottom_controls_fit_the_minimum_window_with_zoom_in_visual_order() {
     window.screen_size = egui::vec2(560., 420.);
     window.reveal_controls();
     window.wait_for("01 Alpine Light.png");
-    let minus = window.label_position("−");
+    let minus = window.titlebar_icon("zoom-out").rect.center();
     let percent = zoom_widget(&window, "zoom-value").rect;
-    let plus = window.label_position("+");
+    let plus = window.titlebar_icon("zoom-in").rect.center();
     let slideshow = window.titlebar_icon("slideshow").rect;
     let reveal = window.titlebar_icon("reveal").rect;
     let metadata = window.titlebar_icon("metadata").rect;
@@ -910,8 +894,6 @@ fn modified_wheel_zooms_and_visits_actual_size_in_both_directions() {
             replace_zoom_text(&mut window, percent);
             window.draw(Some(Key::Enter));
             window.pointer(540., 380.);
-            // Event modifiers remain authoritative even if the key was released
-            // later in the same frame. A batch must visibly stop at 100%.
             window.draw_events(
                 vec![wheel(direction), wheel(direction)],
                 egui::Modifiers::NONE,
@@ -974,7 +956,6 @@ fn portrait_monitor_hides_the_spread_control_with_its_separator() {
         "Spread control shown on a portrait monitor"
     );
     assert_eq!(separators_before_random(&window), 0);
-    // Layout shortcuts do nothing while only one page can be shown.
     window.draw(Some(Key::OpenBracket));
     assert!(!saved_viewer_settings(&window).spread);
 

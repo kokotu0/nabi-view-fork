@@ -332,7 +332,6 @@ fn pinch_primary_finger_handoff_cannot_restart_as_a_page_swipe() {
         vec![touch(2, egui::TouchPhase::Start, second)],
         size,
     );
-    // Pinch back to fit, then lift the primary finger while the second stays.
     app.zoom = 1.;
     app.zoom_override = None;
     frame(
@@ -375,7 +374,6 @@ fn pinch_primary_finger_handoff_cannot_restart_as_a_page_swipe() {
     assert_eq!(app.focus_index, 0);
     assert!(app.mobile_swipe.is_none());
     assert!(!app.touch_gesture.active());
-    // A genuinely new touch at fit regains ordinary page navigation.
     frame(
         &mut app,
         &ctx,
@@ -596,7 +594,6 @@ fn swipe_waits_for_decode_and_can_be_interrupted_by_the_next_swipe() {
             .started
             .is_none()
     );
-    // An evicted outgoing image is still owned by Presentation and counted.
     app.pictures.remove(&app.files[0]);
     assert_eq!(app.cache_bytes(), 5 * 100 * 150 * 4);
     app.pictures.insert(app.files[1].clone(), next);

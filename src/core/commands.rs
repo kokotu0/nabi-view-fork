@@ -1,4 +1,3 @@
-//! Portable command IDs, default bindings and chord validation.
 use crate::{
     core::settings::{KeyboardShortcut, Settings},
     i18n::tr,
@@ -6,6 +5,7 @@ use crate::{
 use std::collections::HashMap;
 pub(crate) const COMMANDS: &[(&str, &str, &str)] = &[
     ("metadata", "image-metadata", "Tab"),
+    ("ai-workflow", "ai-info", ""),
     ("new-window", "new-window", ""),
     ("close-window", "close-window", "Primary+W"),
     ("close-all", "close-all-windows", "Primary+Q"),
@@ -92,7 +92,6 @@ pub(crate) const DEFAULT_ALTERNATE_SHORTCUTS: &[(&str, &str)] = &[
     ("close-window", "Escape"),
     ("fullscreen", "F"),
     ("metadata", "I"),
-    // Control+S on every platform (Ctrl+S on Windows/Linux, ⌃S on macOS).
     ("settings", "Ctrl+S"),
 ];
 
@@ -213,7 +212,6 @@ pub(crate) fn validate_keys_for_platform(s: &Settings, macos: bool) -> Result<()
     Ok(())
 }
 pub(crate) fn validate_chord(id: &str, chord: &str) -> Result<(), String> {
-    // Accept only the canonical order and key names produced by key capture.
     let mut rest = chord;
     for modifier in ["Primary+", "Ctrl+", "Alt+", "Shift+"] {
         rest = rest.strip_prefix(modifier).unwrap_or(rest);
@@ -228,7 +226,6 @@ pub(crate) fn validate_chord(id: &str, chord: &str) -> Result<(), String> {
     }
     Ok(())
 }
-/// Modifier presses are reported as keys by egui 0.37, but are not complete chords.
 pub(crate) fn modifier_key_name(name: &str) -> bool {
     matches!(
         name,
@@ -383,10 +380,6 @@ const KEY_NAMES: &[&str] = &[
 ];
 
 pub(crate) fn mobile_supported(command: &str) -> bool {
-    // Recent items/bookmarks use local source IDs whose native access grants
-    // are resolved on reopen. They never point at temporary imported files.
-    // Phones share the current image instead of revealing it in a file manager.
-    // Their controls stay visible until fullscreen; pinning is desktop-only.
     !matches!(
         command,
         "new-window"
@@ -401,7 +394,6 @@ pub(crate) fn mobile_supported(command: &str) -> bool {
     )
 }
 
-/// Commands that only exist in the phone layout.
 pub(crate) fn mobile_only(command: &str) -> bool {
     matches!(
         command,

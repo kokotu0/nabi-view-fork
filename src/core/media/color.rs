@@ -1,5 +1,3 @@
-//! Embedded profiles and scene-linear HDR are converted without an 8-bit intermediate.
-//! HDR pixels use linear sRGB primaries; 1.0 is diffuse SDR white (203 cd/m² for PQ).
 use eframe::egui;
 use image::{DynamicImage, GenericImageView};
 use moxcms::{ColorProfile, DataColorSpace, Layout, ParsingOptions, TransformOptions};
@@ -10,7 +8,6 @@ const HDR_WHITE_NITS: f32 = 203.;
 #[derive(Clone, Debug)]
 pub(crate) struct HdrImage {
     pub size: [usize; 2],
-    /// Straight alpha, linear sRGB. Finite RGB values may exceed one.
     pub rgba: Vec<f32>,
 }
 impl HdrImage {
@@ -42,7 +39,6 @@ fn profile(icc: &[u8]) -> Result<ColorProfile, String> {
     }
     Ok(profile)
 }
-/// Information inspector warning; a bad/unsupported ICC never hides valid pixels.
 pub(crate) fn icc_warning(icc: &[u8]) -> Option<String> {
     let result = profile(icc).and_then(|profile| {
         let layout = if profile.color_space == DataColorSpace::Gray {
@@ -158,8 +154,6 @@ pub(super) fn to_srgb(image: DynamicImage, icc: Option<&[u8]>) -> Result<Dynamic
     }
 }
 
-/// Final presentation conversion. Float EXR/Radiance data stays available for HDR
-/// output, with a fixed Reinhard SDR fallback for other displays.
 pub(super) fn display(image: DynamicImage) -> (egui::ColorImage, Option<HdrImage>) {
     let (w, h) = image.dimensions();
     let size = [w as usize, h as usize];
@@ -182,8 +176,6 @@ pub(super) fn display(image: DynamicImage) -> (egui::ColorImage, Option<HdrImage
     let mut sdr = Vec::with_capacity(rgba.len());
     for pixel in rgba.chunks_exact(4) {
         let y = luminance(pixel);
-        // Pixel-local exposure/curve: a crop or a smaller preview must never
-        // change the brightness of the same source sample.
         let scale = 1. / (1. + y);
         for c in &pixel[..3] {
             sdr.push((linear_to_srgb(*c * scale).clamp(0., 1.) * 255.).round() as u8);
@@ -210,8 +202,6 @@ fn linear_to_srgb(v: f32) -> f32 {
     }
 }
 
-/// PQ/ST2084 is absolute; HLG uses a 1000-nit reference display and 1.2 system gamma.
-/// The caller supplies RGB after YUV conversion, before any ICC transformation.
 pub(super) fn cicp_hdr(
     image: DynamicImage,
     primaries: u16,
@@ -364,13 +354,10 @@ mod tests {
         assert_eq!(hdr.rgba[7], 0.5);
         assert_eq!(&hdr.rgba[8..11], &[0., 0., 0.]);
         assert_eq!(hdr.bytes(), 48);
-        // Color32 stores premultiplied channels. Compare the original colors,
-        // not an opaque shadow with a half-transparent highlight's stored red.
         let shadow = sdr.pixels[0].to_srgba_unmultiplied();
         let highlight = sdr.pixels[1].to_srgba_unmultiplied();
-        assert_eq!(shadow, [124, 124, 124, 255]); // sRGB(0.25 / 1.25)
+        assert_eq!(shadow, [124, 124, 124, 255]);
         for channel in &highlight[..3] {
-            // sRGB(4 / 5), allowing one byte for alpha round-trip rounding.
             assert!(channel.abs_diff(231) <= 1);
         }
         assert_eq!(highlight[3], 128);

@@ -1,7 +1,5 @@
 use super::*;
 
-/// Right-hand file commands, in desktop right-to-left order: the bookmark
-/// button sits left of move.
 const FILE_COMMANDS: &[&str] = &["trash", "select-all", "move", "bookmark"];
 
 fn compact_bar_spacing(ui: &mut egui::Ui, width: f32) {
@@ -11,7 +9,6 @@ fn compact_bar_spacing(ui: &mut egui::Ui, width: f32) {
     }
 }
 
-/// Platform font fallbacks can place ink at different heights within the same line box.
 fn title_label(ui: &mut egui::Ui, label: egui::Label, center_y: f32) -> egui::Response {
     let (mut pos, galley, mut response) = label.truncate().layout_in_ui(ui);
     response.widget_info(|| {
@@ -37,7 +34,6 @@ struct ThumbnailPaint {
     tapped: Option<usize>,
 }
 
-/// One command in the viewer's tool strip, also used by the native iOS bar.
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub(super) struct ToolbarCommand {
     pub id: &'static str,
@@ -49,8 +45,6 @@ pub(super) struct ToolbarCommand {
 
 impl Viewer {
     pub(super) fn update_controls(&mut self, ctx: &egui::Context) {
-        // Compact overlays fill the window. Edge hover must not bring the
-        // viewer bars back over their header or footer controls.
         if self.overlay_open() && overlay::compact(ctx) {
             self.controls_visible = false;
             self.controls_hide_at = Some(0.);
@@ -74,7 +68,6 @@ impl Viewer {
             self.controls_hide_at = None;
             return;
         }
-        // Leaving the edge or dismissing the menu starts the grace period.
         let hide_at = *self.controls_hide_at.get_or_insert(now + 0.05);
         self.controls_visible = !self.hide_controls || now < hide_at;
         if self.hide_controls && now < hide_at {
@@ -132,12 +125,11 @@ impl Viewer {
                 let rtl = crate::i18n::is_rtl();
                 let mut window_buttons = [("minimize", "minimize"), ("close", "close-window")];
                 if rtl {
-                    window_buttons.reverse(); // Keep minimize physically left of close.
+                    window_buttons.reverse();
                 }
                 let window_buttons = window_buttons
                     .into_iter()
                     .filter(|(_, id)| command_supported(id));
-                // Match the outer glyph's visible margin to the brand icon's 14pt.
                 let outer_glyph = if rtl { 16. } else { 12. };
                 let trail = (14. - (chrome_icons::size(ui) - outer_glyph) / 2.).round() as i8;
                 let (lead, trail): (i8, i8) = if mobile { (14, 14) } else { (14, trail) };
@@ -176,7 +168,6 @@ impl Viewer {
                                         Color32::WHITE,
                                     );
                                 }
-                                // Reserve trailing controls before truncating the filename.
                                 let count = 3
                                     + usize::from(self.orientation_available())
                                     + window_buttons.clone().count();
@@ -207,7 +198,6 @@ impl Viewer {
                                             };
                                             let counter = self.page_counter();
                                             let caption = if rtl {
-                                                // Keep the counter at the leading edge even for Latin filenames.
                                                 format!("\u{200f}\u{2066}{counter}\u{2069} \u{2068}{text}\u{2069}")
                                             } else {
                                                 format!("{counter} {text}")
@@ -264,7 +254,6 @@ impl Viewer {
                                 {
                                     self.run(command, ctx);
                                 }
-                                // Keep Open immediately to the physical left of Menu.
                                 for id in if rtl {
                                     ["menu", "open"]
                                 } else {
@@ -394,6 +383,23 @@ impl Viewer {
         let screen = ctx.viewport_rect();
         let layout = self.chrome_layout(screen);
         if layout.side_rails {
+            #[cfg(target_os = "ios")]
+            if let Some(viewport) = self.mobile_viewport
+                && layout.status.right() < viewport.right()
+                && self.reserved_regions.iter().any(|r| {
+                    r.left() >= layout.status.right()
+                        && r.right() >= viewport.right()
+                        && r.top() <= viewport.top()
+                        && r.bottom() >= viewport.bottom()
+                })
+            {
+                let strip = Rect::from_min_max(
+                    egui::pos2(layout.status.right(), viewport.top()),
+                    viewport.max,
+                );
+                egui::Painter::new(ctx.clone(), egui::LayerId::background(), strip)
+                    .rect_filled(strip, 0., BAR);
+            }
             self.side_status(ctx, layout.status);
             return;
         }
@@ -421,10 +427,11 @@ impl Viewer {
                         ));
                         compact_bar_spacing(ui, layout.status.width());
                         if mobile {
-                            // Same controls as desktop without the zoom field; pinch
-                            // zooms instead. Narrow phones scroll the row sideways.
                             egui::ScrollArea::horizontal()
                                 .id_salt("status-scroll")
+                                .scroll_bar_visibility(
+                                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                )
                                 .scroll_source(egui::scroll_area::ScrollSource::ALL)
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
@@ -451,16 +458,20 @@ impl Viewer {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let zoom_in = chrome_icons::tooltip(
-                                        ui.button("+"),
+                                    let zoom_in = chrome_icons::button_with_shortcut(
+                                        ui,
                                         "zoom-in",
+                                        "zoom-in",
+                                        false,
                                         &self.shortcut_text("in"),
                                     )
                                     .clicked();
                                     self.zoom_control(ui, ctx);
-                                    let zoom_out = chrome_icons::tooltip(
-                                        ui.button("−"),
+                                    let zoom_out = chrome_icons::button_with_shortcut(
+                                        ui,
                                         "zoom-out",
+                                        "zoom-out",
+                                        false,
                                         &self.shortcut_text("out"),
                                     )
                                     .clicked();
@@ -506,6 +517,7 @@ impl Viewer {
                 ui.style_mut().interaction.selectable_labels = false;
                 egui::ScrollArea::vertical()
                     .id_salt("side-status-scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .scroll_source(egui::scroll_area::ScrollSource::ALL)
                     .min_scrolled_height(0.)
                     .auto_shrink([false, false])
@@ -523,7 +535,6 @@ impl Viewer {
             });
     }
 
-    /// Layout and view commands shared by the desktop and phone status bars.
     fn status_commands(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         for (index, group) in self.status_groups().enumerate() {
             if index != 0 {
@@ -539,7 +550,11 @@ impl Viewer {
         [
             if self.landscape { &["spread"][..] } else { &[] },
             &["random", "slideshow"],
-            &["reveal", "share", "metadata"],
+            if self.has_workflow() {
+                &["reveal", "share", "metadata", "ai-workflow"]
+            } else {
+                &["reveal", "share", "metadata"]
+            },
         ]
         .into_iter()
         .filter(|group| !group.is_empty())
@@ -745,8 +760,6 @@ impl Viewer {
                 ui.set_clip_rect(ui.clip_rect().intersect(bounds));
                 ui.painter().rect_filled(bounds, 0., Color32::from_gray(16));
                 ui.style_mut().interaction.selectable_labels = false;
-                // Give the selected outline air at each end without adding
-                // variable height to a virtualized thumbnail row.
                 let mut rail = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(bounds.shrink2(egui::vec2(0., 3.)))
@@ -754,6 +767,7 @@ impl Viewer {
                 );
                 let mut scroll = egui::ScrollArea::vertical()
                     .id_salt("side-thumbnail-scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .scroll_source(egui::scroll_area::ScrollSource::ALL)
                     .min_scrolled_height(0.)
                     .auto_shrink([false, false]);
@@ -768,12 +782,9 @@ impl Viewer {
                         scroll = scroll.vertical_scroll_offset(centered.max(0.));
                     }
                 }
-                // Reserve room for the outer selection stroke on both sides.
                 let card_width = (bounds.width() - 6.).clamp(0., THUMBNAIL_WIDTH);
                 let drawn =
                     scroll.show_rows(&mut rail, THUMBNAIL_HEIGHT, self.files.len(), |ui, rows| {
-                        // Let the first and last fully visible cards paint into
-                        // the three-point margin reserved above and below the list.
                         ui.set_clip_rect(
                             ui.clip_rect().expand2(egui::vec2(0., 3.)).intersect(bounds),
                         );
@@ -782,8 +793,6 @@ impl Viewer {
                         }
                         rows
                     });
-                // Unlike the bottom strip, a finger can scroll far from focus.
-                // Keep the range displayed at this offset when trimming textures.
                 self.thumbnail_viewport.scroll_offset = drawn.state.clamped_offset().y;
                 self.thumbnail_viewport.visible = drawn.inner;
             });
@@ -850,13 +859,9 @@ impl Viewer {
                 self.toggle_thumbnail_check(ctx, focus_index);
             } else {
                 self.focus_navigation(ctx, focus_index);
-                // The missing thumbnail was chosen before this navigation.
-                // Let the next frame choose thumbnails for the new page.
                 return;
             }
         }
-        // A visible missing thumbnail always replaces speculative range work.
-        // Once the strip is ready, fill only the bounded mobile neighborhood.
         let candidate = paint
             .missing
             .map(|path| (path, media::Urgency::VisibleThumbnail))
@@ -877,8 +882,6 @@ impl Viewer {
                 return;
             }
             let interacting = self.touch_gesture.active() || self.mobile_swipe.is_some();
-            // Range work stops for a gesture; the on-screen strip keeps its
-            // request. Otherwise busy foreground work only delays new requests.
             if interacting
                 && self.thumb_urgency == media::Urgency::RangeThumbnail
                 && self.thumb_ticket.take().is_some()

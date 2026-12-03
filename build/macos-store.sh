@@ -1,7 +1,5 @@
 #!/bin/sh
 set -eu
-# Installed application payloads must be readable by every local user. Private
-# signing inputs stay in their source locations and mktemp staging stays 0700.
 umask 022
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$project_dir"
@@ -23,7 +21,8 @@ NABI_MACOS_PROFILE, NABI_MACOS_THUMBNAIL_PROFILE, NABI_MACOS_PREVIEW_PROFILE (pa
 NABI_MACOS_APP_IDENTITY (Mac App Distribution or
 Apple Distribution), and NABI_MACOS_INSTALLER_IDENTITY (Mac Installer Distribution).
 Existing certificates and profiles only; no automatic account changes or upload.
-Output: target/store/macos/<target>/NABI View.app and (signed only) NABI-View.pkg.
+Output: target/store/macos/<target>/NABI View.app, NABI View.xcarchive with matching
+dSYMs, and (signed only) NABI-View.pkg. Use the xcarchive for Organizer uploads.
 EOF
             exit 0 ;;
         *) fail "Unknown argument: $1" ;;
@@ -46,8 +45,8 @@ build_number=${NABI_BUILD_NUMBER:-1}
 case "$build_number" in ''|*[!0-9]*) fail 'NABI_BUILD_NUMBER must be a positive integer.' ;; esac
 [ "$build_number" -gt 0 ] || fail 'NABI_BUILD_NUMBER must be positive.'
 [ "$(uname -s)" = Darwin ] || fail 'macOS packaging requires a Mac.'
-# Allow a relocated target root while rejecting links inside its output tree.
-target_dir=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve())' "$project_dir/target")
+target_dir=$(cargo metadata --offline --locked --no-deps --format-version=1 |
+    python3 -c 'import json, pathlib, sys; print(pathlib.Path(json.load(sys.stdin)["target_directory"]).resolve())')
 out="$target_dir/store/macos/$target"
 python3 - "$target_dir" "$out" <<'PY'
 import pathlib, sys
@@ -61,16 +60,23 @@ for path in [output, *output.parents]:
 if output.exists() and (not output.is_dir() or not (output / ".nabi-store-output").is_file()):
     raise SystemExit("Existing Store output has no packaging marker; choose a clean output first.")
 PY
-if [ "$no_build" = yes ]; then set -- --no-build; else set --; fi
-sh build/package-macos.sh --target "$target" "$@"
-source_dir=$(sh build/package-macos.sh --target "$target" --print-output-dir)
 mkdir -p "$target_dir/store/macos"
 staging=$(mktemp -d "$target_dir/store/macos/.$target.stage.XXXXXXXX")
 trap 'rm -rf "$staging"' 0
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
+archive="$staging/NABI View.xcarchive"
+export NABI_MACOS_DSYM_DIR="$archive/dSYMs"
+mkdir -p "$NABI_MACOS_DSYM_DIR"
+export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed
+export CARGO_PROFILE_RELEASE_STRIP=none
+if [ "$no_build" = yes ]; then set -- --no-build; else set --; fi
+sh build/package-macos.sh --target "$target" "$@"
+source_dir=$(sh build/package-macos.sh --target "$target" --print-output-dir)
 app="$staging/NABI View.app"
 ditto "$source_dir/NABI View.app" "$app"
+python3 build/macos/store-icon.py assets/icons/png/nabi-icon-1024.png "$app/Contents/Resources/NabiView.icns"
 (umask 077; cp platforms/macos/store.entitlements "$staging/entitlements.plist")
 python3 - "$app/Contents/Info.plist" <<'PY'
 import os, pathlib, plistlib, re, sys
@@ -113,8 +119,6 @@ fi
 if [ "$signing" = signed ]; then set -- --signed; else set --; fi
 (umask 077; python3 build/sign-macos-previews.py "$app" --identity "$identity" "$@")
 codesign --force --sign "$identity" --entitlements "$staging/entitlements.plist" "$app"
-# A preserved provisioning profile can be 0600, and callers may package from
-# restrictive build trees. Normalize only this generated public app payload.
 python3 - "$app" <<'PY'
 import pathlib, stat, sys
 app = pathlib.Path(sys.argv[1])
@@ -125,13 +129,13 @@ for path in [app, *app.rglob("*")]:
     path.chmod(0o755 if stat.S_ISDIR(mode) or mode & 0o111 else 0o644)
 PY
 codesign --verify --strict "$app"
+python3 build/macos/store-archive.py "$app" "$archive" "$target" "$signing"
 if [ "$signing" = signed ]; then
     productbuild --component "$app" /Applications --sign "$NABI_MACOS_INSTALLER_IDENTITY" "$staging/NABI-View.pkg"
     pkgutil --check-signature "$staging/NABI-View.pkg"
 fi
 rm -f "$staging/profile.plist" "$staging/entitlements.plist"
 printf '%s\n' 'nabi-view-store-v1' > "$staging/.nabi-store-output"
-# Publish one complete generation; unsigned output cannot retain an old PKG.
 python3 - "$staging" "$out" <<'PY'
 import os, pathlib, shutil, sys
 staging, output = map(pathlib.Path, sys.argv[1:])

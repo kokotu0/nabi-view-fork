@@ -68,9 +68,6 @@ fn translation_fallback_and_named_values_do_not_reinterpret_user_text() {
 
 #[test]
 fn native_dialog_direction_and_text_follow_the_published_viewer_language() {
-    // Java's UI thread has no Rust CURRENT catalog. Simulate the publication
-    // performed by set_language on native builds without changing other host
-    // tests' thread-local language preferences.
     for (index, language) in Language::ALL.iter().skip(1).enumerate() {
         NATIVE_CURRENT.store(index, std::sync::atomic::Ordering::Relaxed);
         let expected_rtl = language.is_rtl();

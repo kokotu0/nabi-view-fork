@@ -1,5 +1,3 @@
-//! Decode only the first frame for loading/prefetch. Visible animations own a
-//! worker with one queued frame and one in flight, independent of their length.
 use super::{
     AnimationFrame, CancelReader, Frame, MAX_DECODE_BYTES, MAX_EDGE, MAX_FILE_BYTES, MAX_PIXELS,
     color, output_size,
@@ -40,8 +38,6 @@ struct Playback {
     finished: bool,
 }
 
-// A cancelled native decode may take time to return. Bound live decoder state
-// even when rapid navigation/resize starts replacements before it has stopped.
 static DECODERS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 struct DecoderPermit;
 
@@ -72,8 +68,6 @@ impl Drop for DecoderPermit {
 
 impl Drop for Playback {
     fn drop(&mut self) {
-        // Dropping the receiver also wakes a worker blocked on the full queue.
-        // Never join a synchronous codec call on the UI thread.
         self.live.store(false, Ordering::Relaxed);
     }
 }
@@ -98,8 +92,6 @@ impl Animation {
         }
     }
 
-    /// Output reservation: one queued frame plus one being decoded/sent.
-    /// Codec scratch/input and the separately counted display texture are not included.
     pub fn retained_bytes(&self) -> usize {
         self.playback
             .as_ref()
@@ -129,11 +121,6 @@ impl Animation {
         }
         match playback.frames.try_recv() {
             Ok(Ok(frame)) => {
-                // A late decoder holds the last good frame. Do not skip frames
-                // or race through a backlog after a stalled/hidden window.
-                // Match browser playback for unspecified/very short delays.
-                // Treating 0–10 ms as 10 ms makes these images play up to ten
-                // times faster than their usual GIF/APNG/WebP/AVIF presentation.
                 let delay = if frame.delay <= Duration::from_millis(10) {
                     Duration::from_millis(100)
                 } else {
@@ -153,7 +140,6 @@ impl Animation {
                 playback.finished = true;
                 Ok(None)
             }
-            // The worker requests a repaint after publishing, without UI polling.
             Err(TryRecvError::Empty) => Ok(None),
         }
     }
@@ -209,7 +195,6 @@ fn check_work(live: &dyn Fn() -> bool, started: Instant) -> Result<(), String> {
     if !live() {
         return Err("Cancelled".into());
     }
-    // Apply the watchdog to each decode, excluding playback/backpressure time.
     if started.elapsed() > Duration::from_secs(5) {
         return Err("Animation frame exceeds decode time limit".into());
     }
@@ -416,8 +401,6 @@ mod tests {
                 send.send(Ok(timed_frame(encoded))).unwrap();
             }
             assert!(animation.advance(&ctx, start).unwrap().is_some());
-            // Input, worker notifications, and egui's extra passes must never
-            // consume another frame before the displayed frame expires.
             for offset in [
                 Duration::ZERO,
                 expected / 2,
@@ -446,8 +429,6 @@ mod tests {
         let resumed = start + Duration::from_secs(5);
         assert!(animation.advance(&ctx, resumed).unwrap().is_some());
         assert!(animation.advance(&ctx, resumed).unwrap().is_none());
-        // The next decode arrives after its deadline. It must get its own full
-        // duration, rather than racing to catch up with the old deadline.
         let late = resumed + Duration::from_secs(1);
         assert!(animation.advance(&ctx, late).unwrap().is_none());
         send.send(Ok(timed_frame(Duration::from_millis(140))))
@@ -585,7 +566,7 @@ mod tests {
         let path = dir.path().join("truncated.gif");
         gif(&path, 1, 16);
         let mut bytes = std::fs::read(&path).unwrap();
-        assert_eq!(bytes.pop(), Some(0x3b)); // replace trailer with incomplete next image
+        assert_eq!(bytes.pop(), Some(0x3b));
         bytes.extend_from_slice(&[0x2c, 0]);
         std::fs::write(&path, bytes).unwrap();
         let first = super::super::decode(&path, 1024, &|| true).unwrap();
@@ -615,7 +596,6 @@ mod tests {
         for _ in 0..3 {
             let playback = animation.source.start(egui::Context::default()).unwrap();
             assert_eq!(receive(&playback).image.pixels, decoded.image.pixels);
-            // Leave the consumer idle while the bounded producer fills its slot.
             thread::sleep(Duration::from_millis(30));
             let live = Arc::clone(&playback.live);
             drop(playback);
@@ -715,7 +695,6 @@ mod tests {
             super::super::animation_fixtures::avif_bytes(498, 286, 64),
         )
         .unwrap();
-        // The decoded sequence exceeds the former 32 MiB frame budget.
         let first = super::super::decode(&path, 1024, &|| true).unwrap();
         let animation = first.animation.unwrap();
         let playback = animation.source.start(egui::Context::default()).unwrap();

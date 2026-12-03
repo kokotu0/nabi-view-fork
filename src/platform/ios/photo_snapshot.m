@@ -1,12 +1,8 @@
-// PhotoKit-specific metadata snapshots. No original pixels or permission grants are cached.
-// API review 2026-11-16: https://developer.apple.com/documentation/photos/phasset
 #import "photo_snapshot.h"
 #import <Photos/Photos.h>
 extern int nabi_mobile_photo_status(void);
 extern void nabi_mobile_photo_validation_result(uint64_t, bool);
 
-// One bounded metadata snapshot for the batch currently owned by the viewer.
-// The lock never covers PhotoKit queries or calls into Rust.
 static NSObject *nabi_photo_snapshot_lock(void) {
     static NSObject *lock;
     static dispatch_once_t once;
@@ -50,8 +46,6 @@ void nabi_photo_snapshot_remember(NSString *identifier, NSArray<NSDictionary *> 
     }
 }
 
-// PHFetchResult is lazy. Returning it lets a requested page reach the renderer
-// before the rest of the collection's resource metadata has been inspected.
 PHFetchResult<PHAsset *> *nabi_photo_assets(NSString *identifier) {
     PHFetchOptions *options = [PHFetchOptions new];
     NSPredicate *images = [NSPredicate predicateWithFormat:@"mediaType == %d", PHAssetMediaTypeImage];
@@ -61,12 +55,8 @@ PHFetchResult<PHAsset *> *nabi_photo_assets(NSString *identifier) {
     } else if ([identifier isEqualToString:@"nabi-ios-favorites"]) {
         collection = [NSPredicate predicateWithFormat:@"favorite == YES"];
     }
-    // Filter the authorized asset set directly. Limited access need not
-    // expose smart-album collections even when it exposes matching photos.
     options.predicate = collection ? [NSCompoundPredicate andPredicateWithSubpredicates:@[images, collection]] : images;
     options.sortDescriptors = @[[NSSortDescriptor sortDescriptorWithKey:@"creationDate" ascending:NO]];
-    // The shared import layer limits collections to 1,000 images / 2 GiB.
-    // Fetch one extra so that it can report truncation.
     options.fetchLimit = 1001;
     return [PHAsset fetchAssetsWithOptions:options];
 }
@@ -81,8 +71,6 @@ NSDictionary *nabi_photo_entry(PHAsset *asset) {
     NSString *key = [asset.localIdentifier componentsSeparatedByString:@"/"].firstObject;
     NSString *name = [NSString stringWithFormat:@"%@-%@", key, selected.originalFilename];
     NSDate *date = asset.modificationDate ?: asset.creationDate;
-    // PhotoKit exposes pixel dimensions but no public original-byte count.
-    // No original is opened, downloaded or copied while building metadata.
     return @{
         @"name": name, @"token": asset.localIdentifier,
         @"modified": @(date.timeIntervalSince1970),
@@ -103,9 +91,6 @@ NSDictionary *nabi_photo_seed_entry(PHFetchResult<PHAsset *> *assets, NSString *
             if (!current()) return nil;
             PHAsset *asset = assets[i];
             if (name) {
-                // Do not reconstruct PhotoKit's opaque localIdentifier from a
-                // filename. Compare its existing filename prefix to avoid doing
-                // resource I/O for every other asset in the lazy result.
                 NSString *key = [asset.localIdentifier componentsSeparatedByString:@"/"].firstObject;
                 if (![name hasPrefix:[key stringByAppendingString:@"-"]]) continue;
             }
@@ -119,7 +104,6 @@ NSDictionary *nabi_photo_seed_entry(PHFetchResult<PHAsset *> *assets, NSString *
     return nil;
 }
 
-// Resume validation still compares the complete bounded metadata snapshot.
 NSArray<NSDictionary *> *nabi_photo_entries(NSString *identifier) {
     @autoreleasepool {
         PHFetchResult<PHAsset *> *assets = nabi_photo_assets(identifier);
@@ -133,8 +117,6 @@ NSArray<NSDictionary *> *nabi_photo_entries(NSString *identifier) {
     }
 }
 
-// Resume is a request to revalidate, not evidence that the collection changed.
-// Even Limited -> Limited must compare the actual authorized identifier set.
 void nabi_photos_validate(const char *source, uint64_t request) {
     NSString *identifier = source ? [NSString stringWithUTF8String:source] : nil;
     @synchronized (nabi_photo_snapshot_lock()) { nabi_latest_validation = request; }

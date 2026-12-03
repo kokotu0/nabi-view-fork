@@ -16,7 +16,6 @@ fn recent_overlay_keeps_emptied_folder_and_opens_first_image() {
     }
     let pixel = image::RgbImage::from_pixel(8, 4, image::Rgb([220, 50, 50]));
     pixel.save(emptied.join("1.png")).unwrap();
-    // Insertion order and lexical order both differ from the expected natural order.
     pixel.save(album.join("10.png")).unwrap();
     pixel.save(album.join("2.png")).unwrap();
     std::fs::create_dir(album.join("1.png")).unwrap();
@@ -175,7 +174,6 @@ fn library_prunes_missing_folders_on_display_focus_and_click() {
         "Recently opened items will appear here."
     )));
 
-    // Check persistence after access is restored, without pruning anything during this read.
     for folder in &folders {
         std::fs::create_dir(folder).unwrap();
         std::fs::write(folder.join("1.png"), b"image").unwrap();
@@ -195,7 +193,6 @@ fn empty_window_returns_to_menu_after_dismissing_recent_overlay() {
     }
     window.time += 0.3;
     let (text, image) = window.draw(None);
-    // Both lists fit side by side under the Open heading, without tabs.
     for label in [
         crate::i18n::tr("open"),
         crate::i18n::test_tr("Recent"),
@@ -216,7 +213,6 @@ fn empty_window_returns_to_menu_after_dismissing_recent_overlay() {
         .ctx
         .memory(|m| m.area_rect(egui::Id::unique("library")))
         .unwrap();
-    // Opening is offered as icons above the lists.
     for icon in ["library-open", "library-folder"] {
         let button = window
             .ctx
@@ -305,8 +301,6 @@ fn recent_overlay_resizes_scrolls_and_removes_only_selected_history() {
                 .is_some(),
             size.x <= 600.
         );
-        // Wide enough for both lists side by side; phones switch with tabs
-        // and start on the recent list.
         assert_eq!(
             window
                 .paint
@@ -356,7 +350,6 @@ fn recent_overlay_resizes_scrolls_and_removes_only_selected_history() {
     );
     assert_eq!(store.recent().unwrap().len(), 34);
     assert!(!store.recent().unwrap().contains(&folders[34]));
-    // Deleting a missing folder must not try to canonicalize or open it.
     std::fs::remove_dir_all(&folders[33]).unwrap();
     for _ in 0..4 {
         window.draw(None);
@@ -720,7 +713,6 @@ fn centered_icon_menu_applies_view_mode_and_dismisses_with_close_or_backdrop() {
     window.wait_for("(1/5)");
     window.draw(Some(Key::H));
     window.click(window.titlebar_icon("menu").rect.center());
-    // The centered overlay resolves its position after the first sizing pass.
     window.draw(None);
     let width = window
         .ctx
@@ -756,7 +748,6 @@ fn centered_icon_menu_applies_view_mode_and_dismisses_with_close_or_backdrop() {
             window.menu_tile("open").is_none(),
             "Dismiss failed (close_button={close_button})"
         );
-        // Compact menus hide the viewer bars; settle their fade-in on return.
         window.reveal_controls();
         assert_eq!(focused_thumbnail_pages(&window), [1]);
         assert!(
@@ -792,7 +783,6 @@ fn empty_menu_returns_from_settings_and_library_and_stays_on_backdrop_click() {
             window.draw(None);
         }
     };
-    // The start overlay must not let a middle click open the menu underneath.
     middle_click(&mut window);
     assert!(
         window

@@ -1,4 +1,3 @@
-//! Local app-scoped read grants. Bookmarks never enter portable settings/cache.
 #![cfg_attr(test, allow(dead_code))]
 use std::{
     ffi::{CStr, CString, OsStr, c_char, c_void},
@@ -56,8 +55,6 @@ static CONFIGURED: AtomicBool = AtomicBool::new(false);
 static DATABASE: Mutex<Option<PathBuf>> = Mutex::new(None);
 static REFERENCES: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
 
-// Called only while enforcing the native registry size limit. Do not call any
-// Store/library helper that can re-enter native bookmark lookup here.
 #[unsafe(no_mangle)]
 extern "C" fn nabi_access_references_refresh() {
     let snapshot = DATABASE.lock().ok().and_then(|database| {
@@ -92,8 +89,6 @@ pub(crate) struct Access {
     pub path: PathBuf,
     handle: *mut c_void,
 }
-// NSURL leases are immutable after acquisition. Foundation supports ending a
-// security scope from worker threads; each retained object is released once.
 unsafe impl Send for Access {}
 impl Drop for Access {
     fn drop(&mut self) {
@@ -213,8 +208,6 @@ pub(crate) fn sandboxed() -> bool {
 pub(crate) fn resolve(path: &Path) -> Result<Access, String> {
     resolve_path(path, false)
 }
-/// Holds the same scope as opening. If Foundation reports a missing bookmark
-/// target, the returned last-known path is only for a fresh filesystem check.
 pub(crate) fn resolve_for_library_check(path: &Path) -> Result<Access, String> {
     resolve_path(path, true)
 }
@@ -338,8 +331,6 @@ mod tests {
     }
     #[test]
     fn native_bookmark_registry_restores_moved_paths_and_forgets_only_unused_grants() {
-        // Ordinary host test: exercises real Foundation bookmark bytes and
-        // lifetimes, but does not claim signed App Sandbox permission validation.
         let root = tempfile::tempdir_in(crate::test_support::root()).unwrap();
         let state = root.path().join("state");
         let photos = root.path().join("photos");
@@ -375,7 +366,7 @@ mod tests {
         let check = resolve_for_library_check(&photos).unwrap();
         assert_eq!(check.path.file_name(), moved.file_name());
         assert!(!check.path.try_exists().unwrap());
-        assert!(has_grant(&first)); // An unavailable root does not erase saved access.
+        assert!(has_grant(&first));
         forget(&photos, &[]).unwrap();
         assert!(!has_grant(&first));
         let stored = std::fs::read(state.join("macos-bookmarks.plist")).unwrap();

@@ -256,8 +256,6 @@ fn bidi_positions_preserve_numbers_and_shaped_cluster_boundaries() {
             let galley = ctx.fonts_mut(|fonts| {
                 fonts.layout_no_wrap(text.to_owned(), font_id.clone(), egui::Color32::WHITE)
             });
-            // Segoe UI draws lam-alef as two contextual glyphs rather than one ligature,
-            // so only the Devanagari conjunct must form a multi-character cluster.
             assert!(
                 text.starts_with('ل')
                     || galley.rows[0]

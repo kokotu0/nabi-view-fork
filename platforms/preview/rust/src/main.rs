@@ -1,4 +1,3 @@
-//! Freedesktop thumbnailer. Only a supplied local file is read; no viewer starts.
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -135,7 +134,7 @@ fn run() -> Result<(), String> {
     attributes.extend(text_chunk("Thumb::MTime", &modified.to_string()));
     attributes.extend(text_chunk("Thumb::Size", &metadata.len().to_string()));
     attributes.extend(text_chunk("Software", "NABI View"));
-    bytes.splice(33..33, attributes); // Immediately after the mandatory IHDR.
+    bytes.splice(33..33, attributes);
     let parent = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -152,8 +151,6 @@ fn run() -> Result<(), String> {
 fn main() {
     #[cfg(target_os = "linux")]
     unsafe {
-        // A separate thumbnailer process may be terminated safely. This is a
-        // real wall-clock ceiling, unlike cancelling a synchronous codec call.
         unsafe extern "C" {
             fn alarm(seconds: u32) -> u32;
         }

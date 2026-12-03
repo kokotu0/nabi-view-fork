@@ -5,7 +5,6 @@ cd "$project_dir"
 . "$project_dir/build/android-env.sh"
 nabi_android_environment "$project_dir"
 fail() { printf '%s\n' "$*" >&2; exit 1; }
-# Git for Windows runs this script for mobile.bat; its native tools need Windows paths.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=true ;; *) windows=false ;; esac
 native_path() { if $windows; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 mode=run
@@ -70,7 +69,6 @@ if [ -z "$sdk" ]; then
     else sdk=$HOME/Android/Sdk
     fi
 fi
-# Device queries and selection do not need an NDK, Gradle or a Rust rebuild.
 if $windows; then sdk=$(cygpath -u "$sdk"); adb="$sdk/platform-tools/adb.exe"
 else adb="$sdk/platform-tools/adb"
 fi
@@ -119,7 +117,6 @@ fi
 if [ "$mode" != native ]; then
     command -v gradle >/dev/null || fail 'Install Gradle 8.11.1 and JDK 17, or open platforms/android in Android Studio.'
 fi
-# Windows' python3/python may be Microsoft Store stubs; the py launcher is reliable there.
 if python3 -c 'import sys' >/dev/null 2>&1; then python=python3
 elif python -c 'import sys; sys.exit(sys.version_info < (3,))' >/dev/null 2>&1; then python=python
 elif py -3 -c 'import sys' >/dev/null 2>&1; then python='py -3'
@@ -127,7 +124,6 @@ else fail 'Python 3 is required.'
 fi
 if ! command -v cmake >/dev/null 2>&1; then PATH="$project_dir/ai/runtime/cmake/cmake/data/bin:$PATH"; export PATH; fi
 command -v cmake >/dev/null || fail 'CMake is required.'
-# Keep per-ABI builds sequential: they share generated notices and resources.
 if [ "$abi" = all ]; then
     if $native_debug; then set -- --debug; else set --; fi
     sh "$project_dir/build/android.sh" --native-only --abi arm64-v8a "$@"
@@ -149,15 +145,12 @@ else
     case "$target_dir" in /*) ;; *) target_dir="$project_dir/$target_dir" ;; esac
     link_flags='-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384'
     if $windows; then
-        # The NDK's .cmd wrappers are limited by cmd.exe's command-line length,
-        # so call clang directly with the same target the wrapper would add.
         cc=$(native_path "$prebuilt/bin/clang.exe")
         set -- "CC_$target_key=$cc" \
             "CXX_$target_key=$(native_path "$prebuilt/bin/clang++.exe")" \
             "AR_$target_key=$(native_path "$prebuilt/bin/llvm-ar.exe")" \
             "CFLAGS_$target_key=--target=$compiler" "CXXFLAGS_$target_key=--target=$compiler"
         link_flags="-C link-arg=--target=$compiler $link_flags"
-        # Visual Studio generators cannot target Android; the SDK's CMake package ships Ninja.
         if [ -z "${CMAKE_GENERATOR:-}" ]; then
             if ! command -v ninja >/dev/null 2>&1; then
                 for directory in "$sdk"/cmake/*/bin; do
@@ -187,7 +180,6 @@ else
     cat target/notices/THIRD_PARTY_NOTICES.txt licenses/android-window.txt > target/android/assets/THIRD_PARTY_NOTICES.txt
     cp LICENSE THIRD_PARTY.md target/android/assets/
     cp assets/icons/png/nabi-icon-1024.png target/android/res/drawable-nodpi/nabi_launcher_artwork.png
-    # Remove the previous generated legacy icon when reusing an existing build tree.
     rm -f target/android/res/mipmap-xxxhdpi/ic_launcher.png
 fi
 [ "$mode" != native ] || exit 0
@@ -200,7 +192,6 @@ case "$variant:$format" in
         else output=apk/release/app-release-unsigned.apk
         fi ;;
 esac
-# Keep Gradle's local output and cache inside the ignored target directory.
 gradle -p platforms/android --project-cache-dir "$(native_path "$project_dir/target/android/gradle-cache")" \
     "-PnabiAbi=$abi" "-PnabiRustDebug=$native_debug" -PnabiNativePrepared=true ":app:$task"
 apk="$project_dir/target/android/gradle/app/outputs/$output"
@@ -216,7 +207,6 @@ fi
 [ "$mode" = run ] || exit 0
 application_id=${NABI_ANDROID_APPLICATION_ID:-saro.nabi.view}
 "$adb" -s "$serial" install -r "$(native_path "$apk")"
-# Restart only this app so it runs the freshly installed binary.
 "$adb" -s "$serial" shell am force-stop "$application_id"
 "$adb" -s "$serial" shell am start -W -n "$application_id/saro.nabi.view.MainActivity"
 if $logs; then

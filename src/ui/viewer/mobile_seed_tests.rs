@@ -286,7 +286,6 @@ fn seed_completion_rechecks_authorization_revision_and_source_before_preserving_
             assert!(app.library.open);
         }
     }
-    // Even a published seed must be rechecked when its UI event is consumed.
     let root = tempfile::tempdir_in(crate::test_support::root()).unwrap();
     let source = source(root.path());
     let (mut app, _) = viewer(root.path());

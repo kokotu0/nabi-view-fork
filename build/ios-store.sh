@@ -46,7 +46,6 @@ if [ -z "${DEVELOPER_DIR:-}" ]; then
 fi
 export DEVELOPER_DIR
 [ -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ] || fail 'Install Xcode with iOS support.'
-# Allow a relocated target root while rejecting links inside its output tree.
 target_dir=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve())' "$project_dir/target")
 out="$target_dir/store/ios"
 derived_dir="$target_dir/ios/derived"

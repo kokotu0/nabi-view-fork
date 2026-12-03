@@ -44,9 +44,6 @@ fn all_locales_render_settings_and_keep_their_saved_preference() {
                 _ => None,
             })
             .expect("settings content viewport");
-        // Longer translations and additional settings extend below the window.
-        // Check labels only when they are visible, reaching later rows with the
-        // same wheel input a user sends instead of inspecting clipped text.
         for _ in 0..12 {
             remaining.retain(|id| {
                 !window.paint.iter().any(|shape| {

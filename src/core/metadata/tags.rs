@@ -1,4 +1,3 @@
-//! Read desktop image metadata without decoding pixels or resolving external resources.
 use crate::core::metadata::Metadata;
 use exif::{Tag, Value};
 use image::ImageFormat;
@@ -62,7 +61,6 @@ fn dims(out: &mut Metadata, w: impl std::fmt::Display, h: impl std::fmt::Display
     out.add("Dimensions", format!("{w} × {h} px"));
 }
 fn text(s: &[u8]) -> String {
-    // JPEG comments and IPTC frequently use Latin-1 when no UTF-8 marker is present.
     match std::str::from_utf8(s) {
         Ok(s) => s.trim_end_matches('\0').to_owned(),
         Err(_) => s
@@ -91,8 +89,6 @@ fn utf16(s: &[u8], le: bool) -> String {
         .trim_end_matches('\0')
         .to_owned()
 }
-// EXIF normally follows the TIFF byte order. Some generators use BOM-less UTF-16BE
-// regardless of the TIFF endianness. ASCII-heavy text makes that convention observable.
 fn exif_unicode(s: &[u8], tiff_le: bool) -> String {
     let (be_ascii, le_ascii) =
         s.as_chunks::<2>()
@@ -307,7 +303,6 @@ pub fn icc(data: &[u8], out: &mut Metadata) {
     }
 }
 
-// Use the buffered reader to pass entropy-coded scans without loading image data into memory.
 fn jpeg_marker(r: &mut impl BufRead) -> io::Result<u8> {
     loop {
         let buf = r.fill_buf()?;
@@ -562,7 +557,6 @@ fn gif_blocks(r: &mut impl Read, cap: usize, app: bool) -> io::Result<(usize, Ve
             return Ok((total, result));
         }
         r.read_exact(&mut buf[..n])?;
-        // Adobe's GIF XMP packet includes the sub-block size bytes as part of the UTF-8 XML.
         if app && result.starts_with(b"XMP DataXMP") {
             total += 1;
             if result.len() < cap {
@@ -664,14 +658,13 @@ fn gif(r: &mut impl Read, out: &mut Metadata) -> io::Result<()> {
                     _ => out.add(format!("GIF extension 0x{label:02X}"), describe(&data)),
                 }
             }
-            0 => continue, // padding after an XMP trailer
+            0 => continue,
             _ => return Err(invalid("Unknown GIF block")),
         }
     }
     Err(invalid("GIF block limit reached"))
 }
 
-// The final zero terminates the sub-block stream and is consumed by gif_blocks.
 const GIF_XMP_TRAILER: [u8; 257] = {
     let mut trailer = [0; 257];
     trailer[0] = 1;
@@ -755,7 +748,6 @@ fn bmp(r: &mut (impl Read + Seek), size: u64, out: &mut Metadata) -> io::Result<
             r.seek(SeekFrom::Start(offset))?;
             let mut profile = vec![0; n];
             r.read_exact(&mut profile)?;
-            // PROFILE_LINKED contains an external path. Show only the stored name.
             if le32(&data[56..]) == 0x4c494e4b {
                 out.add("BMP linked profile name", text(&profile));
             } else {
@@ -775,7 +767,6 @@ mod tests {
     fn animated_gif_and_webp_expose_the_same_frame_count_field() {
         let mut data = b"GIF89a\x02\0\x03\0\0\0\0".to_vec();
         for _ in 0..2 {
-            // Image descriptor, LZW code size, empty compressed sub-blocks.
             data.extend(b"\x2c\0\0\0\0\x02\0\x03\0\0\x02\0");
         }
         data.push(0x3b);
@@ -818,7 +809,6 @@ mod tests {
 
     #[test]
     fn jpeg_piexif_unicode_comment_survives_mixed_endianness() {
-        // A common AUTOMATIC1111 export uses piexif's BOM-less UTF-16BE UserComment.
         let prompt = "sunrise, 파도\nNegative prompt: blur\nSteps: 20, Sampler: Euler, Seed: 7";
         let mut comment = b"UNICODE\0".to_vec();
         comment.extend(prompt.encode_utf16().flat_map(u16::to_be_bytes));

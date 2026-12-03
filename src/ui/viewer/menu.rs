@@ -1,4 +1,3 @@
-//! Centered command menu using the same actions as keyboard shortcuts.
 use super::*;
 
 const GROUPS: &[(&str, &[&str])] = &[
@@ -23,7 +22,6 @@ const GAP: f32 = 8.;
 const LABEL_INSET: f32 = 36.;
 
 impl Viewer {
-    /// The empty viewer returns to the command menu after other screens close.
     pub(super) fn default_menu_visible(&self) -> bool {
         self.files.is_empty()
             && self.listing.is_none()
@@ -62,7 +60,6 @@ impl Viewer {
                 .auto_shrink([false, false])
                 .scroll_source(scroll_source(crate::app::is_mobile()))
                 .show(ui, |ui| {
-                    // Reserve room even with the platform's floating scrollbar style.
                     let width = (ui.available_width() - 14.).max(100.);
                     let columns = ((width + GAP) / (117. + GAP)).floor().clamp(1., 5.) as usize;
                     let tile_width = (width - GAP * (columns - 1) as f32) / columns as f32;
@@ -108,7 +105,6 @@ impl Viewer {
             self.menu_open = false;
             self.release_held_input();
         }
-        // Close the layer before opening a dialog or dispatching the command.
         if let Some(id) = selected {
             self.run(id, ctx);
         }
@@ -135,7 +131,6 @@ fn group_title(ui: &mut egui::Ui, title: &str) {
     let (pos, galley, response) = label.layout_in_ui(ui);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
     if ui.is_rect_visible(response.rect) {
-        // Thicken the strokes even for system fallback fonts with no weight axis.
         ui.painter().galley(pos, galley.clone(), color);
         ui.painter()
             .galley(pos + egui::vec2(0.65, 0.), galley, color);

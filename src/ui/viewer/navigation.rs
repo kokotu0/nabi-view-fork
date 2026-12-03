@@ -37,8 +37,6 @@ impl Viewer {
     pub(super) fn open_from_user(&mut self, path: PathBuf) -> bool {
         #[cfg(test)]
         if let Some(requests) = &mut self.deferred_mobile_open_requests {
-            // Keep native completion under test control while exercising the
-            // real library click and its post-open screen transition.
             requests.push(path);
             return true;
         }
@@ -72,7 +70,6 @@ impl Viewer {
         let path = access.path.clone();
         #[cfg(any(target_os = "ios", target_os = "android", test))]
         if crate::core::documents::source_record(&path).is_some() {
-            // A source marker is an opaque read grant, not a local image/directory.
             self.open(path);
             return true;
         }
@@ -102,7 +99,6 @@ impl Viewer {
         };
         #[cfg(all(target_os = "macos", not(test)))]
         let path = access.path.clone();
-        // Leaving a folder keeps its page for the recent list.
         self.remember_page();
         #[cfg(target_os = "ios")]
         if self.open_ios_source(&path) {
@@ -110,15 +106,12 @@ impl Viewer {
         }
         #[cfg(target_os = "android")]
         if self.open_android_source(&path) {
-            // The native worker has only started. Keep the library visible until
-            // accept_mobile_selection() opens its result and resets the view.
             return;
         }
         #[cfg(test)]
         let path = crate::core::documents::source_local_path(&path).unwrap_or(path);
         self.toast = None;
         let path = normalize_open_path(path);
-        // An archive, or a page inside one, opens the archive like a folder.
         if let Some((source, start)) = archive::target(&path) {
             self.open_archive(source, start, None);
             #[cfg(all(target_os = "macos", not(test)))]
@@ -155,8 +148,6 @@ impl Viewer {
         }
         self.files = focused_path.into_iter().collect();
         self.folder = folder.clone();
-        // Desktop phone preview uses real folders; only native mobile imports
-        // are temporary copies that must never be saved as recent folders.
         self.library.remember = folder
             .clone()
             .filter(|_| !crate::core::NATIVE_MOBILE)
@@ -171,7 +162,6 @@ impl Viewer {
         self.folder_watch = self.listing;
     }
 
-    /// Drops everything shown for the previous folder or archive.
     pub(super) fn reset_view(&mut self) {
         #[cfg(all(target_os = "macos", not(test)))]
         {
@@ -188,7 +178,6 @@ impl Viewer {
         self.check_navigation = None;
         self.inspector.invalidate();
         self.span_cache.get_mut().take();
-        // Deletes the files extracted from the previous archive.
         self.archives.close();
         self.files.clear();
         self.sorting.stamps.clear();
@@ -216,9 +205,9 @@ impl Viewer {
         self.move_dialog = None;
         self.rename_dialog = None;
         self.convert_dialog = None;
+        self.workflow_dialog = None;
     }
 
-    /// The saved spread applies only while the display is in landscape.
     pub(super) fn spread_active(&self) -> bool {
         self.settings.spread && self.landscape
     }
@@ -340,7 +329,6 @@ impl Viewer {
         }
         let previous = self.focus_span();
         let (first, _) = previous;
-        // Finish a random cycle only after its last page has been the anchor.
         if self.random && forward && first + 1 == self.files.len() {
             self.spread_shifted = false;
             self.move_page(ctx, true);
@@ -353,8 +341,6 @@ impl Viewer {
         } else {
             first - 1
         };
-        // Choose the pairing whose first page is the target. A standalone
-        // cover or wide image still occupies its own spread.
         let span = adaptive_focus_span(
             next,
             self.files.len(),
@@ -378,8 +364,6 @@ impl Viewer {
         if self.focus_index != focus_index {
             self.toast = None;
             self.prefetch_blocked.clear();
-            // A step of up to two pages (one spread) sets the reading direction
-            // and keeps background work that is still near; a jump resets both.
             let len = self.files.len().max(1);
             let forward = (focus_index % len + len - self.focus_index % len) % len;
             let backward = (self.focus_index % len + len - focus_index % len) % len;
@@ -400,7 +384,6 @@ impl Viewer {
         self.zoom_override = None;
         self.zoom_input = None;
         self.slide_deadline = None;
-        // Submit the user's page before this frame can request a new thumbnail.
         self.queue_images();
     }
 }

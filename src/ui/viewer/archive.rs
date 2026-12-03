@@ -1,5 +1,3 @@
-//! Zip and 7z archives open like folders, read-only. Their images are
-//! extracted in the background.
 use super::*;
 use crate::core::archive::{self, Error, Extracted};
 use std::sync::{
@@ -8,15 +6,12 @@ use std::sync::{
     mpsc,
 };
 
-/// `Viewer::listing` while an archive is being opened. Media job ids count up
-/// from one and never reach it.
 pub(super) const LISTING: u64 = u64::MAX;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 const PASSWORD_FIELD: &str = "archive-password";
 
 pub(super) struct Archives {
     ctx: egui::Context,
-    /// The archive shown in this window.
     open: Option<Opened>,
     job: Option<Job>,
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -26,15 +21,12 @@ pub(super) struct Archives {
 struct Opened {
     source: PathBuf,
     canonical: PathBuf,
-    /// Path inside the archive for each extracted file.
     inner: HashMap<PathBuf, PathBuf>,
-    /// Owns the extracted files; dropping it deletes them.
     _extracted: Extracted,
 }
 
 struct Job {
     source: PathBuf,
-    /// Page to show first, as a path inside the archive.
     start: Option<PathBuf>,
     receiver: mpsc::Receiver<Result<Extracted, Error>>,
     cancel: Arc<AtomicBool>,
@@ -46,13 +38,11 @@ impl Drop for Job {
     }
 }
 
-/// Asks for the password of an encrypted archive.
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub(super) struct Prompt {
     source: PathBuf,
     start: Option<PathBuf>,
     password: String,
-    /// The previous password did not open the archive.
     wrong: bool,
     focus: bool,
 }
@@ -74,7 +64,6 @@ impl Archives {
         }
     }
 
-    /// Forgets the archive and deletes its extracted files.
     pub(super) fn close(&mut self) {
         self.job = None;
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -104,11 +93,9 @@ impl Archives {
             .spawn(move || {
                 let live = || !cancelled.load(Ordering::Relaxed);
                 let result = archive::extract(&path, password.as_deref(), &live);
-                // A cancelled job has no receiver; its files are deleted here.
                 let _ = sender.send(result);
                 ctx.request_repaint();
             });
-        // A failed spawn drops the sender, which poll() reports.
         drop(spawned);
         self.job = Some(Job {
             source,
@@ -119,8 +106,6 @@ impl Archives {
     }
 }
 
-/// The archive to open for `path`: the archive itself, or the archive that
-/// holds the page `path` names, with that page.
 pub(super) fn target(path: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
     if let Some((source, inner)) = archive::split(path) {
         return Some((source, Some(inner)));
@@ -129,12 +114,10 @@ pub(super) fn target(path: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
 }
 
 impl Viewer {
-    /// True while this window shows, opens or asks the password of an archive.
     pub(super) fn in_archive(&self) -> bool {
         self.archives.active()
     }
 
-    /// The archive file shown in this window.
     pub(super) fn archive_source(&self) -> Option<&Path> {
         self.archives
             .open
@@ -142,8 +125,6 @@ impl Viewer {
             .map(|open| open.source.as_path())
     }
 
-    /// How the user and saved state name `file`: itself, or for an extracted
-    /// page its path inside the archive (`book.zip/ch1/001.jpg`).
     pub(super) fn page_location(&self, file: &Path) -> PathBuf {
         let location = self
             .archives
@@ -162,7 +143,6 @@ impl Viewer {
         location
     }
 
-    /// The extracted file of a page of the open archive.
     pub(super) fn extracted_page(&self, location: &Path) -> Option<PathBuf> {
         let open = self.archives.open.as_ref()?;
         #[cfg(any(target_os = "ios", target_os = "android", test))]
@@ -172,7 +152,6 @@ impl Viewer {
             .and_then(|s| s.local_path(location));
         #[cfg(any(target_os = "ios", target_os = "android", test))]
         let location = local.as_deref().unwrap_or(location);
-        // Saved state spells the archive by its canonical path.
         let inner = location
             .strip_prefix(&open.source)
             .or_else(|_| location.strip_prefix(&open.canonical))
@@ -183,7 +162,6 @@ impl Viewer {
             .map(|(file, _)| file.clone())
     }
 
-    /// A dialog that takes keyboard and pointer input from the viewer.
     pub(super) fn dialog_open(&self) -> bool {
         #[cfg(any(target_os = "ios", test))]
         if self.ios_access.dialog.is_some() {
@@ -192,10 +170,10 @@ impl Viewer {
         self.move_dialog.is_some()
             || self.rename_dialog.is_some()
             || self.convert_dialog.is_some()
+            || self.workflow_dialog.is_some()
             || self.archives.password_prompt_open()
     }
 
-    /// Moving, deleting and restoring files does not apply inside an archive.
     pub(super) fn blocked_in_archive(&mut self, ctx: &egui::Context, id: &str) -> bool {
         let blocked = self.in_archive()
             && (matches!(id, "move" | "normalize-names" | "trash")
@@ -222,7 +200,6 @@ impl Viewer {
         };
         #[cfg(all(target_os = "macos", not(test)))]
         let source = access.path.clone();
-        // Opening extracts a new set of temporary paths, even for the same archive.
         self.forget_selection();
         self.reset_view();
         #[cfg(all(target_os = "macos", not(test)))]
@@ -230,14 +207,12 @@ impl Viewer {
             self.mac_access = Some(access);
         }
         self.folder = Some(source.clone());
-        // Recorded like a folder once its first image is painted.
         self.library.remember = Some(source.clone()).filter(|_| !crate::core::NATIVE_MOBILE);
         self.listing = Some(LISTING);
         self.folder_watch = None;
         self.archives.start(source, start, password);
     }
 
-    /// Back to the start screen when an archive could not be opened.
     pub(super) fn leave_archive(&mut self) {
         self.archives.close();
         #[cfg(all(target_os = "macos", not(test)))]
@@ -336,7 +311,6 @@ impl Viewer {
         });
         self.listing = None;
         self.refresh_folder(files, &[]);
-        // Random order shuffles the list, so look the saved page up afterwards.
         if let Some(index) = first.and_then(|first| self.files.iter().position(|f| *f == first)) {
             self.focus_index = index;
             self.span_cache.get_mut().take();
@@ -346,7 +320,6 @@ impl Viewer {
 
     pub(super) fn archive_window(&mut self, ctx: &egui::Context) {
         if self.archives.job.is_some() && self.files.is_empty() {
-            // Large archives take a moment; say what the window is doing.
             egui::Area::new(egui::Id::unique("archive-opening"))
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -364,7 +337,6 @@ impl Viewer {
         let Some(mut prompt) = self.archives.prompt.take() else {
             return;
         };
-        // Consume Enter before the text field and buttons react to it.
         let mut submit = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
         let mut cancel = false;
         let width = (ctx.viewport_rect().width() - 48.).clamp(200., 360.);
@@ -506,7 +478,6 @@ mod tests {
         let root = tempfile::tempdir_in(crate::test_support::root()).unwrap();
         let (mut app, ctx, path) = open_archive_window(root.path());
         let extracted = app.files.clone();
-        // A queued step waits for the archive like it waits for a folder.
         app.open(path.join("a").join("10.png"));
         app.run("next", &ctx);
         while app.listing.is_some() {
@@ -529,7 +500,6 @@ mod tests {
             app.toast.as_ref().map(|toast| toast.message.as_str()),
             Some(tr("there-are-no-images-to-restore"))
         );
-        // Deletion may finish on the cleanup thread while a decoder lets go.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
         while extracted.iter().chain(&reopened).any(|file| file.exists()) {
             assert!(

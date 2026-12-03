@@ -54,7 +54,7 @@ fn convert_images_from_window_preserves_originals_and_continues_after_errors() {
     let conflict = window.label_position("01 Alpine Light.jpg");
     assert_eq!(row_fill(&window, "01 Alpine Light.jpg"), None);
     window.pointer(conflict.x, conflict.y);
-    window.wait_for("Another file has the same name.");
+    window.wait_for(crate::i18n::tr("convert-name-conflict"));
     window.click(window.label_position("Convert"));
     window.wait_for("Save in the same folder as the originals?");
     for _ in 0..3 {
@@ -85,6 +85,9 @@ fn convert_images_from_window_preserves_originals_and_continues_after_errors() {
         window.app.launched_folders.as_deref(),
         Some(std::slice::from_ref(&dir))
     );
+    window.draw(Some(Key::Escape));
+    press_undo(&mut window);
+    window.wait_for("There are no images to restore.");
     assert!(dir.join("01 Alpine Light.jpg").is_dir());
     assert_eq!(
         std::fs::read(dir.join("01 Alpine Light.png")).unwrap(),
@@ -116,7 +119,6 @@ fn phone_offers_to_open_the_output_after_conversion() {
     window.screen_size = egui::vec2(390., 844.);
     window.wait_for("(1/5)");
     window.click(window.titlebar_icon("menu").rect.center());
-    // Allow the newly opened menu to settle at the phone viewport width.
     for _ in 0..3 {
         window.draw(None);
     }
@@ -208,7 +210,7 @@ fn duplicate_output_names_mark_both_preview_rows_and_count_as_skipped() {
     for name in ["Photo.jpg", "photo.jpg"] {
         let row = window.label_position(name);
         window.pointer(row.x, row.y);
-        window.wait_for("Another file has the same name.");
+        window.wait_for(crate::i18n::tr("convert-name-conflict"));
     }
     window.click(window.label_position("Convert"));
     window.wait_for("Images with conflicting output names will be skipped.");

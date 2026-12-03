@@ -1,5 +1,3 @@
-//! Reuse only the currently owned MediaStore batch after native validation.
-//! Tokens describe a complete foreground import, never a persisted OS grant.
 use super::*;
 
 impl Viewer {
@@ -45,7 +43,6 @@ impl Viewer {
         if focus != self.focus_index {
             self.focus(focus);
         }
-        // Same owned batch: retain decoded pages, thumbnails, zoom and checks.
         self.library.open = false;
         self.menu_open = false;
         self.last_error.clear();
@@ -65,14 +62,11 @@ impl Viewer {
         let Some((path, token, epoch)) = mobile::take_android_reused() else {
             return;
         };
-        // A completion from a replaced source or batch cannot reopen old state.
         if self.android_reuse_candidate(&path).map(|c| c.0) != Some(token) {
             return;
         }
         let valid = epoch != 0 && epoch == mobile::android_source_epoch();
         if !self.reuse_android_selection(&path, token, valid) {
-            // Permission, lifecycle or observer changed after worker validation.
-            // Only the still-owned request retries through the regular importer.
             mobile::reopen_android(&path, 0);
         }
     }
@@ -155,14 +149,12 @@ mod tests {
             assert!(!app.reuse_android_selection(&path, token, valid));
             assert!(app.library.open);
         }
-        // A fresh import of the same logical source still owns a different batch.
         app.mobile_selection
             .as_mut()
             .unwrap()
             .set_android_reuse_token(8);
         assert!(!app.reuse_android_selection(&source, 7, true));
         assert!(app.reuse_android_selection(&source, 8, true));
-        // SAF, limited, partial and failed imports never receive a token.
         app.mobile_selection
             .as_mut()
             .unwrap()

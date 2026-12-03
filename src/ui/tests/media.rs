@@ -106,8 +106,6 @@ fn gif_reuses_texture_and_preserves_frames_across_fullscreen_resize() {
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
 
-/// Measure the actual Viewer texture updates, independently of the test UI's
-/// synthetic input clock. Frequent redraws must not accelerate playback.
 fn assert_viewer_animation_timing(path: std::path::PathBuf, delays: &[Duration], cycles: usize) {
     assert!(delays.len() > 1);
     let expected_cycle: Duration = delays.iter().sum();
@@ -132,17 +130,12 @@ fn assert_viewer_animation_timing(path: std::path::PathBuf, delays: &[Duration],
                 .iter()
                 .filter(|(id, delta)| *id == texture && delta.pos == Some([0, 0]))
             {
-                // Loading supplies a full first-frame texture. Its first partial
-                // update is frame zero from the playback worker, so loading and
-                // worker startup are excluded from the measured cycle.
                 let egui::ImageData::Color(image) = &delta.image;
                 assert!(!image.pixels.is_empty());
                 let first = *first.get_or_insert(before_draw);
                 if let Some(previous) = previous {
                     let delay = delays[(updates - 1) % delays.len()];
                     elapsed_expected += delay;
-                    // Bound the observation uncertainty by the two UI calls,
-                    // rather than accepting an arbitrary early-frame tolerance.
                     assert!(
                         after_draw.duration_since(previous) >= delay,
                         "Frame {updates} advanced before its {delay:?} delay elapsed"
@@ -341,7 +334,7 @@ fn transparency_backdrop_is_canvas_only_without_changing_alpha() {
             );
         }
         window.reveal_controls();
-        window.click(window.label_position("+"));
+        window.click(window.titlebar_icon("zoom-in").rect.center());
     }
     assert_eq!(std::fs::read(path).unwrap(), original);
 }

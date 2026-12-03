@@ -1,7 +1,3 @@
-//! Private, bounded staging of documents selected through an OS picker.
-//! Callers retain OS access for the duration of add(); the viewer only owns
-//! these copies. Persistent source markers contain opaque host IDs, never
-//! content URIs or security-scoped bookmarks; the native host owns those grants.
 use crate::core::media::FileSortMetadata;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,7 +12,6 @@ use std::{
 const FILE_LIMIT: u64 = 256 * 1024 * 1024;
 const BATCH_LIMIT: u64 = 512 * 1024 * 1024;
 const COUNT_LIMIT: usize = 128;
-// A picked folder is imported as a whole, so it may be larger than a selection.
 const FOLDER_BATCH_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const FOLDER_COUNT_LIMIT: usize = 1000;
 const SOURCE_MARKER: &str = ".nabi-document-source.json";
@@ -61,8 +56,6 @@ fn safe_relative(path: &Path) -> bool {
             .all(|part| matches!(part, Component::Normal(_)))
 }
 
-/// Identifies an app-owned source without treating its marker as an OS grant.
-/// The host must additionally check that this root belongs to its current data directory.
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) fn source_identity(path: &Path) -> Option<(PathBuf, String)> {
     if !path.is_absolute()
@@ -114,14 +107,10 @@ fn read_source_record(root: &Path, id: &str) -> Option<SourceRecord> {
     Some(record)
 }
 
-/// Reads the local source description. Native hosts still validate OS access
-/// on every reopen; retaining a description never grants file or photo access.
 #[cfg(any(target_os = "ios", test))]
 pub(crate) fn source_record(path: &Path) -> Option<SourceRecord> {
     let (root, id) = source_identity(path)?;
     read_source_record(&root, &id).or_else(|| {
-        // Built-in collections can request permission even before any photos
-        // have been imported, or after their regenerable marker is lost.
         let name = super::photo_library::label(&id)?.to_owned();
         Some(SourceRecord {
             id,
@@ -133,8 +122,6 @@ pub(crate) fn source_record(path: &Path) -> Option<SourceRecord> {
     })
 }
 
-// Preserve the existing Android and desktop marker interpretation. Container
-// relocation and marker-independent photo recovery apply only to iOS.
 #[cfg(not(any(target_os = "ios", test)))]
 pub(crate) fn source_record(path: &Path) -> Option<SourceRecord> {
     for root in path.ancestors() {
@@ -183,8 +170,6 @@ pub(crate) fn source_name(path: &Path) -> Option<String> {
     )
 }
 
-/// Register a native collection before the user has granted access or it has
-/// any images. Reopening always checks OS permission; no original path is saved.
 pub(crate) fn create_empty_source(sources: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
     if !valid_id(id) || !sources.is_absolute() {
         return Err("Invalid saved document source.".into());
@@ -234,8 +219,6 @@ pub(crate) fn source_page_exists(path: &Path) -> bool {
     })
 }
 
-/// Resolves only a currently owned staging batch. Never falls back to an
-/// original path or follows a document provider URI as a local filename.
 pub(crate) fn source_local_path(path: &Path) -> Option<PathBuf> {
     let record = source_record(path)?;
     let relative = path.strip_prefix(&record.root).ok()?;
@@ -268,15 +251,12 @@ pub(crate) struct ImportBatch {
     seed: bool,
     #[cfg(any(target_os = "ios", test))]
     ios_access_stamp: Option<(u64, crate::core::ios_access::PhotoStatus)>,
-    /// Ephemeral Android host token for this exact owned batch. Not an OS grant.
     #[cfg(any(target_os = "android", test))]
     android_reuse_token: u64,
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     deferred_budget: Arc<Mutex<deferred::Budget>>,
 }
 
-/// A seed and its completed list own the same provider registration. Dropping
-/// either snapshot must not revoke the other's files or deferred capabilities.
 struct BatchLease {
     directory: Arc<tempfile::TempDir>,
     canonical_directory: PathBuf,
@@ -288,9 +268,6 @@ pub(crate) struct SourceCommit {
     destination: PathBuf,
 }
 
-/// Images removed from the viewer's list are parked here, outside the listed
-/// batch folder, so they can be restored. Abandoned batches start with
-/// `selection-` and are cleaned on the next launch.
 pub(crate) fn removed_directory(batch: &Path) -> Option<PathBuf> {
     let name = batch.file_name()?.to_string_lossy();
     if !name.starts_with("selection-") {
@@ -338,7 +315,6 @@ impl ImportBatch {
         })
     }
 
-    /// A whole picked folder: other files are skipped instead of failing the batch.
     pub fn new_folder(cache: &Path) -> Result<Self, String> {
         let mut batch = Self::new(cache)?;
         batch.folder = true;
@@ -407,8 +383,6 @@ impl ImportBatch {
             .then(|| relative.as_os_str())
     }
 
-    /// Only the exact requested page, or the native-selected first page of a
-    /// root request, may become an early display. Never persist this short list.
     #[cfg(any(target_os = "ios", test))]
     pub(crate) fn snapshot_seed(&self) -> Option<Self> {
         let source = self.source.as_ref()?;
@@ -435,9 +409,6 @@ impl ImportBatch {
                 .insert(source.root.clone(), self.canonical_directory.clone());
         }
     }
-    /// Provider metadata is kept only for the owned copies. In particular, a
-    /// missing provider time must replace the staging file's creation-time mtime.
-    /// Archive members retain the archive index's own ordering metadata.
     pub fn apply_sort_metadata(&self, stamps: &mut HashMap<PathBuf, FileSortMetadata>) {
         for (path, stamp) in stamps {
             if let Some(original) = self.sort_metadata.get(path) {
@@ -503,16 +474,12 @@ impl ImportBatch {
         Ok(())
     }
 
-    /// Atomically publishes metadata after a successful bounded import. Source
-    /// pixels remain in the cache-owned TempDir and disappear with the batch.
     #[cfg(test)]
     pub fn commit_source(&mut self) -> Result<(), String> {
         let prepared = self.prepare_source_commit()?;
         self.commit_prepared_source(prepared)
     }
 
-    /// Serialize and sync outside the native request gate. A cancelled request
-    /// can discard this temporary without publishing an obsolete source list.
     pub(crate) fn prepare_source_commit(&mut self) -> Result<Option<SourceCommit>, String> {
         if self.seed {
             return Err("An incomplete source list cannot replace saved metadata.".into());
@@ -554,13 +521,11 @@ impl ImportBatch {
         Ok(())
     }
 
-    /// Message for images left out of a folder import, if any.
     #[cfg(any(target_os = "ios", target_os = "android"))]
     pub(crate) fn mark_truncated(&mut self) {
         self.truncated = true;
     }
 
-    /// Message for images left out of a folder import, if any.
     pub fn notice(&self) -> Option<String> {
         if self.truncated {
             Some(format!(
@@ -577,8 +542,6 @@ impl ImportBatch {
         }
     }
 
-    /// Copies one document. Returns `Ok(false)` once a folder import is full
-    /// and the caller should stop offering documents.
     #[cfg(test)]
     pub fn add(&mut self, name: &str, source: impl Read) -> Result<bool, String> {
         self.add_with_modified(name, source, None)
@@ -611,8 +574,6 @@ impl ImportBatch {
         Ok(true)
     }
 
-    /// Publishes names before opening native resources. The loader runs only
-    /// on a decode/metadata worker; neither a URI nor a native grant is saved.
     #[cfg(test)]
     pub(crate) fn add_deferred(
         &mut self,
@@ -644,8 +605,6 @@ impl ImportBatch {
             self.skipped += 1;
             return Ok(true);
         }
-        // Reuse the bounded import's naming and collision rules without
-        // reading the provider. The one-byte sentinel is immediately removed.
         let old_bytes = self.bytes;
         if self
             .add_limited(name, &[0u8][..], FILE_LIMIT, FOLDER_BATCH_LIMIT, modified)
@@ -681,7 +640,6 @@ impl ImportBatch {
         if !self.folder && self.files.len() >= COUNT_LIMIT {
             return Err("Select at most 128 images at a time.".into());
         }
-        // A provider's display name is untrusted metadata, not a filesystem path.
         let name: String = name
             .chars()
             .map(|c| {
@@ -737,8 +695,6 @@ impl ImportBatch {
         match result {
             Ok(size) => {
                 self.bytes += size;
-                // Some providers use epoch zero (or an unavailable pre-epoch
-                // value) for an unknown timestamp. Never substitute copy time.
                 let modified = modified
                     .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
                     .filter(|elapsed| !elapsed.is_zero())
@@ -997,8 +953,6 @@ mod tests {
         let marker = first.source().unwrap().root.join(SOURCE_MARKER);
         let metadata = std::fs::read(&marker).unwrap();
 
-        // A revoked/unreadable provider fails before commit_source. The saved
-        // page and the currently displayed copy must remain usable.
         let mut failed = ImportBatch::new(root.path()).unwrap();
         failed
             .set_source(&sources, "12345678-reopen", "Photos")
@@ -1018,9 +972,6 @@ mod tests {
         let copy = source_local_path(&logical).unwrap();
         assert_eq!(std::fs::read(&copy).unwrap(), b"replacement");
 
-        // Clearing disposable display/thumbnail files cannot revoke a grant
-        // or delete an open import. A restart has no active copy but retains
-        // the same logical page for the native host to reopen.
         crate::core::disk_cache::Cache::new(root.path().join("cache/v1"), 1024)
             .clear()
             .unwrap();

@@ -34,8 +34,6 @@ impl Viewer {
     }
 }
 
-/// After a failed first page, look only for already produced thumbnails.
-/// Search the mobile warm range, stopping earlier if the strip has ready pixels.
 pub(super) fn cached_alternative(
     dir: &Path,
     job: &Job,
@@ -49,7 +47,6 @@ pub(super) fn cached_alternative(
         return None;
     }
     let nearby = || {
-        // A desktop phone preview may point directly at an ordinary directory.
         let mut pages: Vec<_> = media::images_in_folder(folder)
             .ok()?
             .take(1000)

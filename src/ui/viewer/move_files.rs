@@ -1,4 +1,3 @@
-//! Destination picker and machine-local move history.
 use super::*;
 
 pub(super) struct MoveDialog {
@@ -99,7 +98,6 @@ impl Viewer {
         let mut close = false;
         let mut remove = None;
         let mut clear = false;
-        // Consume navigation before TextEdit and button focus traversal see it.
         let navigation = ctx.input_mut(|input| {
             let up = input.consume_key(egui::Modifiers::NONE, Key::ArrowUp);
             let down = input.consume_key(egui::Modifiers::NONE, Key::ArrowDown);
@@ -124,7 +122,6 @@ impl Viewer {
             ui.label(tr("move-image-count").replace("{count}", &dialog.paths.len().to_string()));
             ui.add_space(forms::GAP);
             ui.add_enabled_ui(!busy, |ui| {
-                // Paths remain LTR, including in RTL locales.
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), forms::height()),
                     egui::Layout::left_to_right(egui::Align::Center),

@@ -1,9 +1,6 @@
-//! Touch gestures for phones and tablets; controls share the desktop bars.
 use super::*;
 
 impl Viewer {
-    /// Compare the rendered image with its normal view, rather than treating
-    /// every manual percentage as zoomed. A small image at 100% can still fit.
     pub(super) fn touch_pan_mode(&self, canvas: Vec2, ctx: &egui::Context) -> bool {
         let (first, last) = self.focus_span();
         let slot = egui::vec2(canvas.x / if first == last { 1. } else { 2. }, canvas.y);
@@ -48,8 +45,6 @@ impl Viewer {
             self.mobile_swipe = None;
             return;
         }
-        // A fullscreen tap always returns to the normal viewer, even over
-        // metadata or a letterbox. A swipe/pinch must never count as this tap.
         let clicked = ctx.input(|i| i.focused && i.pointer.any_click());
         let follows_fullscreen_exit =
             clicked && std::mem::take(&mut self.last_tap_exited_fullscreen);
@@ -93,9 +88,6 @@ impl Viewer {
         if !self.touch_gesture.active() {
             return;
         }
-        // Some backends release/reassign the primary pointer when its finger
-        // lifts during a pinch. Keep the same gesture locked until all fingers
-        // are up, including when the remaining finger becomes primary.
         if self.touch_gesture.was_multiple()
             && ctx.input(|i| !i.any_touches() && !i.pointer.primary_down())
         {
@@ -159,8 +151,6 @@ impl Viewer {
                 return;
             }
             let multiple = self.touch_gesture.was_multiple();
-            // Native touch-up also sends PointerGone in this frame. The
-            // interaction position survives it; latest_pos does not.
             if let Some(end) = ctx.pointer_interact_pos() {
                 if let Some(forward) = self.touch_gesture.finish(end) {
                     if self.settings.touch.swipe_navigation {

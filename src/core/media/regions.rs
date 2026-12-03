@@ -1,6 +1,3 @@
-//! Visible-area decoding. One worker, two replaceable slots, bounded outputs.
-//! Non-interlaced PNG is scanned a row at a time; other raster decoders retain
-//! their existing input/allocation limits. A crop is not a promise of random I/O.
 use super::{CancelReader, Frame, MAX_DECODE_BYTES, MAX_EDGE, MAX_FILE_BYTES, MAX_PIXELS, color};
 use eframe::egui;
 use image::{
@@ -425,8 +422,6 @@ fn svg_region(
     ))
 }
 
-/// Returns None for interlaced PNG/APNG, whose existing bounded decoder is used.
-/// Stores one PNG scanline, one output row accumulator, and the final display crop.
 fn scan_png(
     path: &Path,
     area: Option<Area>,
@@ -489,7 +484,6 @@ fn scan_png(
     }
     let maximum = if sixteen { 65535 } else { 255 };
     let stride = color_type.samples() * if sixteen { 2 } else { 1 };
-    // Compute bucket boundaries once, not a division for every source pixel.
     let spans: Vec<_> = (0..w)
         .map(|x| {
             let start = (u64::from(x) * u64::from(raw.width)).div_ceil(u64::from(w)) as usize;
@@ -859,7 +853,6 @@ mod tests {
         for _ in 0..50 {
             let start = Instant::now();
             let size = if mode == "full" {
-                // Former PNG path: decode the full raster, then thumbnail_exact.
                 let image = image::open(&path)
                     .unwrap()
                     .thumbnail_exact(2048, 1365)

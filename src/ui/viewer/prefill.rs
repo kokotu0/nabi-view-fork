@@ -1,24 +1,16 @@
-//! Bookmarks and recent folders, prepared on disk while the viewer is idle:
-//! thumbnails ±10 and display images ±3 around each saved page. Planning lists
-//! folders off the UI thread; one disk-only job runs at a time, only when the
-//! current folder has nothing left to do, and never past half the disk cache.
 use super::*;
 use crate::core::library::{Entry, Kind};
 use std::{collections::VecDeque, sync::mpsc};
 
-/// Recent folders prepared, most recent first; every bookmark is prepared.
 const RECENT: usize = 5;
 const THUMBNAILS: usize = 10;
 const DISPLAY: usize = 3;
-/// Larger folders are listed only up to this many images.
 const MAX_LISTED: usize = 10_000;
-/// Prefill stops once the disk cache is this full.
 const DISK_SHARE: f64 = 0.5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Target {
     pub path: PathBuf,
-    /// A list/strip thumbnail; otherwise a display image at the window's tier.
     pub thumbnail: bool,
 }
 
@@ -27,12 +19,9 @@ pub(super) struct Prefill {
     pending: VecDeque<Target>,
     ticket: Option<(u64, Target)>,
     planner: Option<mpsc::Receiver<Vec<Target>>>,
-    /// The library changed; plan again.
     pub dirty: bool,
 }
 
-/// Every bookmark and the most recent folders, with their saved pages.
-/// Archives and unavailable entries are skipped.
 pub(super) fn sources<'a>(
     entries: impl Iterator<Item = &'a Entry>,
 ) -> Vec<(PathBuf, Option<PathBuf>)> {
@@ -50,7 +39,6 @@ pub(super) fn sources<'a>(
         .collect()
 }
 
-/// Network shares are never read for prefill.
 fn network(path: &Path) -> bool {
     let text = path.to_string_lossy();
     cfg!(windows)
@@ -60,8 +48,6 @@ fn network(path: &Path) -> bool {
                 && !text.starts_with(r"\\.\")))
 }
 
-/// Targets in priority order per folder: the saved page, its thumbnails
-/// nearest first, then the display images around it. Lists folders (I/O).
 pub(super) fn plan(sources: Vec<(PathBuf, Option<PathBuf>)>) -> Vec<Target> {
     let mut targets = Vec::new();
     let mut seen = HashSet::new();
@@ -118,12 +104,10 @@ pub(super) fn plan(sources: Vec<(PathBuf, Option<PathBuf>)>) -> Vec<Target> {
 }
 
 impl Viewer {
-    /// Runs one prefill job at a time while nothing else needs the decoders.
     pub(super) fn run_prefill(&mut self, ctx: &egui::Context) {
         if !self.settings.prefill_library
             || !self.settings.disk_cache_enabled
             || self.store.is_none()
-            // Mobile sources reopen only through the native host.
             || crate::app::is_mobile()
         {
             self.cancel_prefill();
@@ -157,7 +141,6 @@ impl Viewer {
             }
         }
         if let Some((_, target)) = &self.prefill.ticket {
-            // The viewer took this decoder slot: the job was replaced.
             let replaced = if target.thumbnail {
                 self.thumb_ticket.is_some()
             } else {
@@ -190,7 +173,6 @@ impl Viewer {
         self.prefill.ticket = Some((id, target));
     }
 
-    /// Foreground, no interaction, and the current folder's own work is done.
     fn prefill_idle(&self, ctx: &egui::Context) -> bool {
         self.memory_policy.background_allowed()
             && ctx.input(|input| input.focused)
@@ -205,7 +187,6 @@ impl Viewer {
             && self.mobile_swipe.is_none()
     }
 
-    /// A finished prefill job; failures are not retried this session.
     pub(super) fn prefill_finished(&mut self, id: u64) -> bool {
         if self
             .prefill
@@ -289,7 +270,6 @@ mod tests {
             (dir.path().join("missing"), None),
         ]);
         let name = |t: &Target| t.path.file_name().unwrap().to_string_lossy().into_owned();
-        // The saved page's display image first, then thumbnails nearest first.
         assert_eq!(
             targets[0],
             Target {
@@ -310,7 +290,6 @@ mod tests {
                 "p15.png", "p16.png", "p14.png", "p17.png", "p13.png", "p18.png", "p12.png"
             ]
         );
-        // Near the start, the window clips instead of wrapping.
         let start = plan(vec![(dir.path().to_owned(), None)]);
         assert_eq!(start.iter().filter(|t| t.thumbnail).count(), 11);
     }
@@ -340,7 +319,6 @@ mod tests {
             total: 8 << 30,
             available: 4 << 30,
         }));
-        // Input state (window focus) exists only after a pass.
         let _ = ctx.run_pass(egui::RawInput::default(), |_| {});
         (app, ctx)
     }
@@ -381,7 +359,6 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        // 3 display images and 3 thumbnails, on disk without textures.
         assert!(app.pictures.is_empty() && app.thumbs.is_empty());
         let stored = || std::fs::read_dir(&thumbnails).map_or(0, |files| files.count());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -392,7 +369,6 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        // Viewer work in the same slot replaces a prefill job; it is requeued.
         app.prefill.pending.push_back(Target {
             path: folder.join("1.png"),
             thumbnail: false,
@@ -403,7 +379,6 @@ mod tests {
         app.run_prefill(&ctx);
         assert!(app.prefill.ticket.is_none());
         assert_eq!(app.prefill.pending.len(), 1, "replaced job waits again");
-        // Turning the setting off drops the plan.
         app.prefetch_ticket = None;
         app.settings.prefill_library = false;
         app.run_prefill(&ctx);

@@ -103,14 +103,12 @@ impl Viewer {
             _ => return,
         };
         if matches!(id, "in" | "out") {
-            // Manual zoom resets on the next image; its value belongs to this page.
             self.show_toast(ctx, message);
         } else {
             self.show_setting_toast(ctx, message);
         }
     }
 
-    /// The latest error, shown under the top bar until dismissed.
     pub(super) fn notice_overlay(&mut self, ctx: &egui::Context) {
         if self.last_error.is_empty() {
             return;

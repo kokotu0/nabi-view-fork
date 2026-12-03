@@ -1,5 +1,3 @@
-//! PhotoKit display-cache policy; shared cache code only sees an opaque identity
-//! and a current-access guard. This module does not request or expand permission.
 use crate::core::{documents::ProviderCache, ios_access::PhotoStatus};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
@@ -29,16 +27,11 @@ pub(super) fn from_authorized_import(
             && (status == PhotoStatus::Authorized || !super::mobile::photo_validation_pending())
     });
     let Some(modified) = modified.filter(|date| *date > SystemTime::UNIX_EPOCH) else {
-        // Unknown change stamps cannot safely identify a Photos rendition. An
-        // explicit unavailable thumbnail capability also prevents a visible
-        // strip request from silently copying its full original instead.
         return Some(
             ProviderCache::without_identity(valid)
                 .with_thumbnail(Arc::new(|_, _| Err("Thumbnail unavailable.".into()))),
         );
     };
-    // FullSizePhoto and Photo with the same original name are distinct data.
-    // A nullable modificationDate is never replaced by creationDate here.
     let mut identity = b"ios-photokit-resource-v1".to_vec();
     identity.extend(resource_type.to_le_bytes());
     for part in [asset.to_bytes(), name.as_bytes()] {
@@ -65,8 +58,6 @@ pub(super) fn from_authorized_import(
     })
 }
 
-// The native adapter owns PhotoKit/UIKit work and returns a bounded sRGB small
-// image. It never stores a Rust pointer, opens network access or reads originals.
 fn thumbnail(
     asset: &CStr,
     name: &CStr,

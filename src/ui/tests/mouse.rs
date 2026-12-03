@@ -10,7 +10,6 @@ fn english(mouse: MouseSettings) -> Settings {
     }
 }
 
-/// A sample window with the page counter pinned and the pointer over the photo.
 fn viewer(mouse: MouseSettings) -> TestWindow {
     let mut window = TestWindow::sample_with_settings(&english(mouse));
     window.reveal_controls();
@@ -22,7 +21,6 @@ fn viewer(mouse: MouseSettings) -> TestWindow {
     window
 }
 
-/// Sends press/release pairs and returns every viewport command they caused.
 fn press(
     window: &mut TestWindow,
     position: egui::Pos2,
@@ -121,6 +119,12 @@ fn mouse_section_sits_above_shortcuts_and_saves_each_gesture() {
     for label in [
         tr("mouse-wheel").to_owned(),
         format!("{modifier} + {}", tr("mouse-wheel")),
+        format!(
+            "{} + {}",
+            crate::core::commands::shortcut_label("Shift"),
+            tr("mouse-wheel")
+        ),
+        tr("select-and-turn-pages").into(),
         format!("{modifier} + {}", tr("mouse-drag")),
         tr("reverse-wheel-direction").into(),
         tr("zoom").into(),
@@ -140,6 +144,9 @@ fn mouse_section_sits_above_shortcuts_and_saves_each_gesture() {
     choose_shortcut_action(&mut window, tr("open"), tr("no-action"));
     assert_eq!(saved_viewer_settings(&window).mouse.right_click, "none");
 
+    let drag = window.label_position(tr("move-window"));
+    window.pointer(drag.x, drag.y);
+    wheel(&mut window, -240., egui::Modifiers::NONE);
     window.click(window.label_position(tr("restore-default")));
     assert_eq!(
         saved_viewer_settings(&window).mouse,
@@ -155,7 +162,6 @@ fn phones_have_no_mouse_section() {
     window.wait_for("(1/5)");
     window.open_settings();
     window.draw(None);
-    // Open the category list.
     window.click(window.label_position(tr("general")));
     window.draw(None);
     let label = |window: &TestWindow, label: &str| {
@@ -170,6 +176,42 @@ fn phones_have_no_mouse_section() {
 }
 
 #[test]
+fn default_modified_wheels_turn_pages_and_extend_or_shrink_selection() {
+    let mut window = viewer(MouseSettings::default());
+    for primary in [
+        CTRL,
+        egui::Modifiers {
+            mac_cmd: true,
+            command: true,
+            ..Default::default()
+        },
+    ] {
+        wheel(&mut window, -1., primary);
+        assert!(window.draw(None).0.contains("(2/5)"));
+        wheel(&mut window, 1., primary);
+        assert!(window.draw(None).0.contains("(1/5)"));
+    }
+    assert!(checked_sample_pages(&window).is_empty());
+    for (delta, expected) in [(-1., vec![1, 2]), (-1., vec![1, 2, 3]), (1., vec![1, 2])] {
+        wheel(&mut window, delta, egui::Modifiers::SHIFT);
+        settle_checks(&mut window);
+        assert_eq!(checked_sample_pages(&window), expected);
+    }
+    window.draw_events(
+        vec![Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(1., 0.),
+            modifiers: egui::Modifiers::SHIFT,
+        }],
+        egui::Modifiers::NONE,
+    );
+    settle_checks(&mut window);
+    assert_eq!(checked_sample_pages(&window), [1]);
+}
+
+#[test]
 fn wheel_follows_its_assigned_action_and_direction() {
     let mut window = viewer(MouseSettings {
         wheel: "zoom".into(),
@@ -178,11 +220,9 @@ fn wheel_follows_its_assigned_action_and_direction() {
         ..Default::default()
     });
     let before = window.photo_rects().1;
-    // Reversed: wheel down zooms in instead of turning to the next page.
     wheel(&mut window, -1., egui::Modifiers::NONE);
     assert!(window.draw(None).0.contains("(1/5)"));
     assert!(window.photo_rects().1.width() > before.width());
-    // Reversed: Ctrl + wheel up turns to the next page.
     wheel(&mut window, 1., CTRL);
     assert!(window.draw(None).0.contains("(2/5)"));
 
@@ -225,12 +265,9 @@ fn drag_modes_can_be_swapped_or_disabled() {
 }
 
 #[test]
-fn default_gestures_zoom_and_pan_and_ignore_the_modifier() {
+fn default_wheel_zooms_and_only_plain_drag_pans() {
     let mut window = viewer(MouseSettings::default());
     let before = window.photo_rects();
-    wheel(&mut window, 1., CTRL);
-    assert!(window.draw(None).0.contains("(1/5)"));
-    assert_eq!(window.photo_rects(), before, "Modified wheel did something");
     wheel(&mut window, 1., egui::Modifiers::NONE);
     assert!(window.draw(None).0.contains("(1/5)"));
     assert!(window.photo_rects().1.width() > before.1.width());
@@ -259,13 +296,11 @@ fn panning_from_the_background_moves_the_window_instead() {
         before.1.center().y,
     );
     assert!(before.0.contains(margin) && !before.1.contains(margin));
-    // Crossing onto the photo keeps moving the window.
     assert!(
         window.drag_pointer(margin, before.1.center() - margin),
         "Background drag did not move the window"
     );
     assert_eq!(window.photo_rects(), before, "Background drag panned");
-    // Starting on the photo still pans, even when it ends on the background.
     let delta = margin - before.1.center();
     assert!(!window.drag_pointer(before.1.center(), delta));
     let panned = window.photo_rects();
@@ -273,13 +308,11 @@ fn panning_from_the_background_moves_the_window_instead() {
     assert!((panned.1.min - expected.min).length() < 0.01);
     assert!((panned.1.max - expected.max).length() < 0.01);
 
-    // The background follows the photo: its old center is now empty.
     let vacated = egui::pos2(before.1.right() - 4., before.1.center().y);
     assert!(!panned.1.contains(vacated));
     assert!(window.drag_pointer(vacated, egui::vec2(20., 10.)));
     assert_eq!(window.photo_rects(), panned);
 
-    // A full-screen window cannot move, so its background drag does nothing.
     window.draw(Some(Key::F));
     let before = window.photo_rects();
     let margin = egui::pos2(
@@ -304,7 +337,6 @@ fn fitted_images_stay_centered_and_drag_the_window() {
             if pinned {
                 window.draw(Some(Key::H));
             }
-            // Cover exact fit and a manually reduced image with margins on both axes.
             for reduced in [false, true] {
                 if reduced {
                     window.draw(Some(Key::Minus));
@@ -357,7 +389,6 @@ fn shrinking_a_panned_image_or_enlarging_the_window_discards_the_offset() {
         assert!(centered.0.center().distance(centered.1.center()) <= 0.71);
         assert!(window.drag_pointer(centered.1.center(), delta));
         assert_eq!(window.photo_rects(), centered);
-        // Returning to the original overflowing size must not restore the old pan.
         window.screen_size = egui::vec2(1080., 760.);
         if !resize {
             for _ in 0..3 {
@@ -414,7 +445,6 @@ fn default_buttons_open_menu_and_library_and_turn_pages() {
         library_open(&mut window),
         "Right click did not open the library"
     );
-    // The same button closes it again from over the library screen.
     press(&mut window, center, egui::PointerButton::Secondary, 1);
     assert!(
         !library_open(&mut window),
@@ -480,7 +510,7 @@ fn titlebar_double_click_toggles_maximize_and_minimize_button_handles_its_own_cl
         (minimize, false, 2, vec![Minimized(true), Minimized(true)]),
     ] {
         window.maximized = maximized;
-        window.time += 1.; // Start a new click sequence.
+        window.time += 1.;
         let commands = press(&mut window, position, egui::PointerButton::Primary, clicks);
         let actions: Vec<_> = commands
             .into_iter()

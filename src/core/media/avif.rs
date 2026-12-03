@@ -1,7 +1,3 @@
-//! AVIF stills and image sequences share the bundled libavif decoder.
-//!
-//! The decoder borrows compressed input, owns its YUV planes, and never retains
-//! the Rust-owned RGBA destination. No decoder or borrowed plane leaves this worker.
 use super::{
     AnimationFrame, CancelReader, Frame, MAX_EDGE, MAX_FILE_BYTES, MAX_PIXELS, color, output_size,
 };
@@ -18,7 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Bound container table complexity, independently of retained playback pixels.
 const MAX_FRAMES: u32 = 100_000;
 const MAX_TIME: Duration = Duration::from_secs(5);
 
@@ -48,8 +43,6 @@ pub(crate) fn read_metadata(
     if data.len() as u64 > MAX_FILE_BYTES {
         return Err("AVIF exceeds 256 MiB file limit".into());
     }
-    // Parse only the container. Never call NextImage, decode AV1 pixels, or
-    // allocate RGBA frames just to display the inspector.
     let decoder = Decoder::new_with_metadata(&data, true)?;
     decoder.report_metadata(out)
 }
@@ -76,8 +69,6 @@ pub(super) fn decode(path: &Path, max_side: u32, live: &dyn Fn() -> bool) -> Res
     first.ok_or("Empty AVIF animation".into())
 }
 
-/// Decode the first page and crop in oriented original-pixel coordinates.
-/// AV1 decoding remains bounded full-frame work; this is not random-access I/O.
 pub(super) fn decode_region(
     path: &Path,
     area: super::regions::Area,
@@ -126,7 +117,6 @@ pub(super) fn visit(
     let count = decoder.frame_count()?;
     let mut original_size = None;
     for index in 0..count {
-        // Time the individual decode, never the whole sequence or queue wait.
         let started = Instant::now();
         check_work(live, started)?;
         decoder.next()?;
@@ -220,8 +210,6 @@ impl<'input> Decoder<'input> {
                 input.as_ptr(),
                 input.len(),
             ))?;
-            // AUTO selects the sequence for an 'avis' major brand, and the
-            // primary item for an 'avif' still; progressive layers stay stills.
             check(ffi::avifDecoderParse(ptr.as_ptr()))?;
         }
         Ok(decoder)
@@ -440,13 +428,9 @@ impl<'input> Decoder<'input> {
         let rgba = image::ImageBuffer::<image::Rgba<u16>, _>::from_raw(width, height, pixels)
             .ok_or("Invalid AVIF RGBA buffer")?;
         let mut rgba = DynamicImage::ImageRgba16(rgba);
-        // Apply the validated clean aperture before resizing and orientation.
-        // Pixel aspect ratio (pasp) is not corrected by this display path yet.
         if crop.x != 0 || crop.y != 0 || crop.width != width || crop.height != height {
             rgba = rgba.crop_imm(crop.x, crop.y, crop.width, crop.height);
         }
-        // libavif exposes container transforms but does not apply them to RGB.
-        // HEIF applies rotation before mirroring; irot is counter-clockwise.
         let angle = if image.transformFlags & ffi::AVIF_TRANSFORM_IROT != 0 {
             image.irot.angle
         } else {
@@ -582,8 +566,6 @@ mod tests {
         }
         let (_, hdr, _) = decoder.rgba(1024).unwrap();
         let hdr = hdr.unwrap();
-        // This fixture's first frame has dark PQ code values. Absolute
-        // >1 reference values are checked by the PQ transfer unit test.
         assert!(hdr.rgba.chunks_exact(4).any(|p| p[0] > 0.));
         assert!(hdr.rgba.iter().all(|v| v.is_finite()));
         let area = super::super::regions::Area {
@@ -616,8 +598,6 @@ mod tests {
             assert!(report.fields.contains(&(key.into(), value.into())), "{key}");
         }
         let data = std::fs::read(&path).unwrap();
-        // Peek requires the complete ftyp box, including all compatible
-        // brands. This fixture's box is 44 bytes, not a fixed 32-byte header.
         let ftyp_size = u32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
         assert_eq!(&data[4..8], b"ftyp");
         assert!(matches_header(&data[..ftyp_size]));
@@ -671,8 +651,6 @@ mod tests {
 
     #[test]
     fn supplied_avif_preserves_all_frames_and_timing() {
-        // Use the public worker routing, so falling back to platform frame zero
-        // also fails this regression test.
         let decoded = super::super::decode(&sample(), 1024, &|| true).unwrap();
         assert_eq!(decoded.original_size, [498, 286]);
         assert!(decoded.animation.is_some());
@@ -712,8 +690,6 @@ mod tests {
     fn primary_item_avif_is_a_single_still_image() {
         let mut data = std::fs::read(sample()).unwrap();
         assert_eq!(&data[4..12], b"ftypavis");
-        // The fixture contains both a primary item and an image sequence.
-        // The major avif brand chooses the primary item, even at display size.
         data[8..12].copy_from_slice(b"avif");
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("still.avif");
@@ -766,8 +742,6 @@ mod tests {
         let (cropped, _, original_size) = decoder.rgba(1024).unwrap();
         assert_eq!(original_size, [102, 202]);
         assert_eq!(cropped.size, [102, 202]);
-        // Counter-clockwise rotation then horizontal mirror reverses both
-        // source axes: output first/last pixels are crop bottom-right/top-left.
         assert_eq!(cropped.pixels[0], full.pixels[(92 + 101) * 498 + 148 + 201]);
         assert_eq!(*cropped.pixels.last().unwrap(), full.pixels[92 * 498 + 148]);
         let (thumbnail, _, thumbnail_original) = decoder.rgba(64).unwrap();

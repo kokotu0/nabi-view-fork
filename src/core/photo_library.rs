@@ -1,5 +1,3 @@
-//! Built-in mobile photo destinations. These are native collections, not paths
-//! into shared storage, and do not imply that photo access has been granted.
 use std::path::{Path, PathBuf};
 
 pub(crate) const ANDROID: &[(&str, &str)] = &[
@@ -13,7 +11,6 @@ pub(crate) const IOS: &[(&str, &str)] = &[
     ("nabi-ios-screenshots", "photo-screenshots"),
     ("nabi-ios-favorites", "photo-favorites"),
 ];
-// Keep older Favorites bookmarks readable without adding one to new installs.
 #[cfg(any(target_os = "ios", test))]
 pub(crate) const IOS_DEFAULTS: &[(&str, &str)] = &[IOS[0], IOS[1]];
 

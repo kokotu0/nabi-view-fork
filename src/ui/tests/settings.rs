@@ -164,12 +164,12 @@ fn shortcut_changes_render_the_current_value_in_toasts() {
         (Key::T, "좌우 반전: 꺼짐"),
         (Key::Y, "상하 반전: 켜짐"),
         (Key::Y, "상하 반전: 꺼짐"),
-        (Key::OpenBracket, "배치: 양면 (왼쪽)"),
-        (Key::CloseBracket, "배치: 양면 (오른쪽)"),
-        (Key::P, "배치: 한 장 보기"),
-        (Key::Num1, "이미지 표시: 원본 크기"),
+        (Key::OpenBracket, "배치: 양면 (오른쪽에서 왼쪽)"),
+        (Key::CloseBracket, "배치: 양면 (왼쪽에서 오른쪽)"),
+        (Key::P, "배치: 단면 보기"),
+        (Key::Num1, "이미지 표시: 원본 크기(100%)"),
         (Key::Equals, "배율: 125%"),
-        (Key::Num0, "이미지 표시: 전체 맞춤"),
+        (Key::Num0, "이미지 표시: 이미지 전체 맞춤"),
         (Key::Space, "체크한 이미지 수: 1"),
         (Key::Space, "체크한 이미지 수: 0"),
         (Key::Q, "슬라이드 쇼: 켜짐"),
@@ -311,7 +311,6 @@ fn fullscreen_cursor_stays_hidden_after_keyboard_refocus_until_mouse_moves() {
         );
     }
 
-    // Re-enter notifications can repeat the old position without movement.
     window.pointer(500., 300.);
     assert_eq!(window.cursor, egui::CursorIcon::None);
     window.pointer(501., 300.);
@@ -431,7 +430,6 @@ fn animated_avif_updates_displayed_pixels_and_settings_background() {
     let path = images.path().join("animated.avif");
     std::fs::copy(source, &path).unwrap();
 
-    // A thumbnail uses only the representative frame even for an AVIF sequence.
     let media = crate::core::media::Media::new(egui::Context::default());
     let thumbnail_id = media.request_thumbnail(path.clone(), 128);
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -445,8 +443,6 @@ fn animated_avif_updates_displayed_pixels_and_settings_background() {
             let [width, height] = frame.image.size;
             assert!(width > 0 && height > 0 && width <= 128 && height <= 128);
             assert!(width.max(height).abs_diff(128) <= 1);
-            // Both dimensions are floored, including ordinary floating-point
-            // rounding at the requested bound; allow one pixel on each axis.
             assert!((width * 286).abs_diff(height * 498) <= 498 + 286);
             break;
         }
@@ -608,7 +604,6 @@ fn toolbar_gap_moves_window_and_open_button_remains_clickable() {
 #[test]
 fn flip_shortcuts_preserve_source_pixels_navigation_and_reopened_view() {
     let mut window = TestWindow::sample();
-    // These portrait fixtures must fit the half-width slots for this two-page test.
     window.screen_size.x = 1280.;
     window.reveal_controls();
     window.wait_for("(1/5)");
@@ -673,8 +668,6 @@ fn flip_shortcuts_preserve_source_pixels_navigation_and_reopened_view() {
     );
     assert_eq!(std::fs::read(&first_path).unwrap(), original);
 
-    // Recreate the viewer from the persisted preferences, without supplying
-    // the saved flags through the test's constructor settings parameter.
     let store = Store::in_directories(
         window._storage.path().join("config"),
         window._storage.path().join("state"),
@@ -698,8 +691,6 @@ fn alternate_navigation_and_direct_layout_shortcuts_keep_the_current_page() {
     window.reveal_controls();
     window.wait_for("(1/5)");
     window.draw(Some(Key::H));
-    // Focus outlines share the thumbnail Area's opening fade. Inspect their
-    // final color only after that animation has completed.
     window.time += 0.25;
     window.draw(None);
     window.draw(Some(Key::D));
@@ -722,7 +713,6 @@ fn alternate_navigation_and_direct_layout_shortcuts_keep_the_current_page() {
     window.draw(Some(Key::OpenBracket));
     let settings = saved_viewer_settings(&window);
     assert!(settings.spread && settings.rtl);
-    // Reading direction changes the page layout, never a registered key's action.
     window.draw(Some(Key::D));
     assert_eq!(focused_thumbnail_pages(&window), [3, 4]);
     window.draw(Some(Key::A));
@@ -784,8 +774,6 @@ fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
     window.wait_for("(1/4)");
     window.draw(Some(Key::H));
 
-    // Check two images, then leave their pages. Delete must prefer the checks
-    // over the currently focused third image.
     shift_navigation(&mut window, Key::ArrowRight);
     window.draw(Some(Key::ArrowRight));
     window.wait_for("(3/4)");
@@ -795,27 +783,11 @@ fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
     assert!(!paths[0].exists() && !paths[1].exists());
     assert!(paths[2].exists() && paths[3].exists());
 
-    // Once the checked files leave the list, Delete falls back to the single
-    // focused image and records a separate undo batch.
     window.draw(Some(Key::Delete));
     window.wait_for(tr("images-moved-to-trash"));
     window.wait_for("(1/1)");
     assert!(!paths[2].exists() && paths[3].exists());
 
-    let press_undo = |window: &mut TestWindow| {
-        let modifiers = egui::Modifiers {
-            command: true,
-            ctrl: !cfg!(target_os = "macos"),
-            mac_cmd: cfg!(target_os = "macos"),
-            ..Default::default()
-        };
-        window.draw_events(
-            [true, false]
-                .map(|pressed| key_event(Key::Z, pressed, false, modifiers))
-                .into(),
-            modifiers,
-        );
-    };
     press_undo(&mut window);
     window.wait_for(tr("images-restored-from-trash"));
     window.wait_for("(2/2)");
@@ -838,7 +810,6 @@ fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
             .collect::<Vec<_>>()
     };
     assert_eq!(checked(&mut window), [true, true, false, false]);
-    // Clear the restored batch. The current fourth page anchors a 3–4 spread.
     window.draw(Some(Key::Escape));
     assert_eq!(checked(&mut window), [false; 4]);
     window.draw(Some(Key::CloseBracket));
@@ -852,10 +823,8 @@ fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
     window.wait_for(tr("images-restored-from-trash"));
     window.wait_for("(1–2/4)");
     assert_eq!(checked(&mut window), [false, false, true, true]);
-    // One more undo reaches the earlier Escape, without another disk operation.
     press_undo(&mut window);
     assert_eq!(checked(&mut window), [true, true, false, false]);
-    // A name collision leaves just the failed file at the top of the history.
     window.draw(Some(Key::Delete));
     window.wait_for(tr("images-moved-to-trash"));
     std::fs::write(&paths[0], b"collision fixture").unwrap();
@@ -994,7 +963,6 @@ fn shortcut_text_filter_matches_names_and_keys_and_edits_the_original_row() {
                 .read_response(egui::Id::unique(("shortcut-row", index)))
                 .is_some()
         };
-        // Switching from key capture to text typing must not capture typed letters.
         window.click(window.label_position(tr("search-by-shortcut")));
         set_filter(
             &mut window,
@@ -1015,7 +983,6 @@ fn shortcut_text_filter_matches_names_and_keys_and_edits_the_original_row() {
         window.click(window.label_position(tr("clear-shortcut-search")));
         set_filter(&mut window, shortcut_label("Primary+Enter"));
         assert!(visible(&window, 3usize) && !visible(&window, 1usize));
-        // Typing in the filter must not dispatch the viewer's quit shortcut.
         window.draw_events(
             vec![
                 key_event(Key::Q, true, false, primary),
@@ -1049,7 +1016,6 @@ fn shortcut_text_filter_matches_names_and_keys_and_edits_the_original_row() {
             saved_viewer_settings(&window).keyboard_shortcuts,
             Some(expected)
         );
-        // Narrow settings still keep the wrapped filter inside the viewport.
         window.screen_size = egui::vec2(560., 420.);
         window.draw(None);
         window.draw(None);
@@ -1072,7 +1038,6 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
     });
     window.reveal_controls();
     window.wait_for("(1/5)");
-    // Even an empty shortcut list can be edited entirely through the controls.
     window.click(window.titlebar_icon("pin").rect.center());
     window.open_settings();
     window.click(window.label_position("Keyboard shortcuts"));
@@ -1092,7 +1057,6 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
         rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(),
         ["J", "K"]
     );
-    // The function and key occupy opposite ends of a single understated row.
     let row = shortcut_row(&window, 0).rect;
     let label_x = |label: &str| {
         window
@@ -1169,7 +1133,6 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
     assert_eq!(rows[0].action, "prev");
     assert_eq!(rows[1].key, "K");
 
-    // A failed duplicate save keeps both the existing rows and the editor.
     record_new_shortcut_row(&mut window, Key::L, "Next page or spread");
     let text = window.draw(None).0;
     assert!(text.contains("Add shortcut"));
@@ -1314,7 +1277,6 @@ fn default_ctrl_s_opens_settings_alongside_primary_comma() {
     window.reveal_controls();
     window.wait_for("(1/5)");
     assert!(!window.draw(None).0.contains("Keyboard shortcuts"));
-    // Control is Primary on Windows/Linux and a separate modifier on macOS.
     let modifiers = egui::Modifiers {
         command: !cfg!(target_os = "macos"),
         ctrl: true,
@@ -1334,7 +1296,6 @@ fn imported_ctrl_shortcut_matches_platform_input_and_shortcut_search() {
     let mut window = TestWindow::sample_with_settings(&crate::core::settings::Settings {
         language: crate::i18n::Language::English,
         keyboard_shortcuts: Some(vec![crate::core::settings::KeyboardShortcut {
-            // Bind to navigation so this regression never opens a native file dialog.
             action: "next".into(),
             key: "Ctrl+O".into(),
         }]),
@@ -1345,7 +1306,6 @@ fn imported_ctrl_shortcut_matches_platform_input_and_shortcut_search() {
     window.click(window.titlebar_icon("pin").rect.center());
     let ctrl_o = |window: &mut TestWindow| {
         let modifiers = egui::Modifiers {
-            // Control is the primary modifier on Windows/Linux, but not macOS.
             command: !cfg!(target_os = "macos"),
             ctrl: true,
             ..Default::default()
@@ -1449,8 +1409,6 @@ fn resetting_a_legacy_shortcut_map_removes_its_window_binding_before_navigation(
     let text = window.draw(None).0;
     assert!(text.contains("New window"));
     assert!(!text.contains("Next page or spread"));
-    // Never invoke the old D binding: it would create a real process. Reset
-    // through the UI first, then check the persisted and live replacement.
     window.click(window.label_position("Reset shortcuts"));
     window.click(window.label_position("Restore default"));
     let settings = saved_viewer_settings(&window);
@@ -1515,7 +1473,6 @@ fn about_f1_opens_settings_integrates_licenses_and_preserves_image() {
     window.reveal_controls();
     assert!(window.titlebar_visible());
     assert!(window.draw(None).0.contains("01 Alpine Light.png"));
-    // A cached license document must not continue to block image navigation.
     window.draw(Some(Key::ArrowRight));
     window.wait_for("02 Pelagic.png");
     window.draw(Some(Key::F1));
@@ -1609,7 +1566,6 @@ fn settings_blank_space_moves_window_but_controls_do_not() {
         .read_response(egui::Id::unique(("titlebar", "settings-close")))
         .unwrap();
     assert!(!window.drag_pointer(close.rect.center(), egui::vec2(-100., 0.)));
-    // Scrollable content must also leave gaps available for window movement.
     window.click(window.label_position(crate::i18n::test_tr("Connections")));
     window.draw(None);
     assert!(window.drag_pointer(egui::pos2(950., 690.), egui::vec2(-30., 0.)));
@@ -1668,8 +1624,6 @@ fn settings_columns_remain_visible_inside_a_small_viewport() {
             }
             assert!(count > 0, "Required settings content is missing: {label}");
         }
-        // Lower sidebar categories may scroll out of view, but any visible
-        // portion must stay within the same settings window and its clip.
         for s in &window.paint {
             if let Shape::Text(t) = &s.shape
                 && ["Cache", "Keyboard shortcuts", "Data", "About"]

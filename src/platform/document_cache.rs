@@ -1,7 +1,3 @@
-//! iOS Files-app folder items: a persistent display-cache identity from the
-//! bookmarked source, the item's name, size and content modification date.
-//! (`NSURLFileResourceIdentifierKey` is not stable across restarts, so it is
-//! not used.) The identity is hashed into disk keys and never persisted as is.
 use crate::core::documents::ProviderCache;
 use std::{sync::Arc, time::SystemTime};
 
@@ -20,7 +16,6 @@ pub(crate) fn from_document_folder(
         identity.extend(part);
     }
     identity.extend(bytes.to_le_bytes());
-    // A revoked bookmark fails the read itself; nothing else to re-check.
     ProviderCache::new(identity, modified, Arc::new(|| true))
 }
 
@@ -56,7 +51,6 @@ mod tests {
         assert_ne!(first, key("12345678-folder", "page.jpg", 11, at(100)));
         assert_ne!(first, key("12345678-folder", "page.jpg", 10, at(101)));
         assert_ne!(first, key("87654321-folder", "page.jpg", 10, at(100)));
-        // No modification date: no persistent identity.
         assert!(from_document_folder("12345678-folder", "page.jpg", 10, None).is_none());
     }
 }

@@ -1,4 +1,3 @@
-//! A touch-only page slide. Timed slideshow and command navigation stay instant.
 use super::*;
 
 pub(super) struct Swipe {
@@ -58,7 +57,6 @@ impl Viewer {
         }
         self.mobile_swipe = Some(Swipe {
             canvas,
-            // Keep a sliver of the current page visible until touch-up.
             offset: offset.clamp(-canvas.width() * 0.95, canvas.width() * 0.95),
             direction: offset.signum(),
             settle: None,
@@ -97,8 +95,6 @@ impl Viewer {
         ctx.request_repaint();
     }
 
-    /// Adjacent pages reuse decoded textures. They never start full-resolution
-    /// crop work or treat thumbnail pixels as a full-size image.
     fn swipe_preview(&self, ctx: &egui::Context, canvas: Rect, index: usize) -> Presentation {
         let image_transform = ImageTransform::from_settings(&self.settings);
         let (first, last) = self.page_span(index);
@@ -168,8 +164,6 @@ impl Viewer {
             if ready {
                 self.presentation = self.swipe_preview(ctx, canvas, self.focus_index);
             }
-            // A second swipe can reverse/skip a pending decode. Keep the last
-            // visible image if necessary, but never swallow the new gesture.
             self.transition_waiting = !ready;
         }
         self.mobile_swipe = None;
@@ -202,8 +196,6 @@ impl Viewer {
             Some(self.focus_index)
         } else {
             let forward = swipe.direction < 0.;
-            // The random cycle is reshuffled on release; do not preview a page
-            // that is about to be replaced by that shuffle.
             if self.random && forward && self.focus_span().1 + 1 == self.files.len() {
                 None
             } else {
@@ -233,8 +225,6 @@ impl Viewer {
                 swipe.offset = settle.from + (end - settle.from) * eased;
                 ctx.request_repaint();
             }
-            // While decoding, keep the released position. Media completion
-            // wakes the UI; an idle decoder does not need a busy repaint loop.
         }
         let painter = ui.painter().with_clip_rect(canvas);
         let image_transform = ImageTransform::from_settings(&self.settings);

@@ -96,7 +96,6 @@ fn direct_open_preserves_selected_file_after_folder_discovery() {
         ("03 끝.PNG", ["03 끝.PNG", "03 끝.png"], "(3/3)", "(1/3)"),
     ] {
         let mut inputs = vec![folder.path().join(stored)];
-        // Only exercise aliases that this filesystem considers identical.
         for name in aliases {
             let alias = folder.path().join(name);
             if alias.exists() {
@@ -137,7 +136,6 @@ fn folder_changes_advance_deleted_focus_clear_canvas_and_restore_new_images() {
     window.wait_for("03.png");
     window.wait_for("(2/2)");
     window.wait_for_texture_replacement(second);
-    // Removing the last focused file wraps to the first surviving image.
     let third = window.photo_texture();
     std::fs::remove_file(image_path("03.png")).unwrap();
     window.wait_for("01.png");
@@ -165,7 +163,6 @@ fn folder_changes_advance_deleted_focus_clear_canvas_and_restore_new_images() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    // The watcher must stay alive while the folder has no supported images.
     write_image("04.png");
     window.wait_for("");
     assert!(
@@ -225,7 +222,6 @@ fn wide_page_uses_full_canvas_and_navigation_resumes_with_a_pair() {
             window.draw(Some(Key::ArrowLeft));
             window.wait_for(label);
         }
-        // Window geometry never changes grouping on the same monitor.
         window.screen_size = egui::vec2(3000., 760.);
         window.wait_for("(1/10)");
         window.screen_size = egui::vec2(560., 900.);
@@ -245,14 +241,11 @@ fn wide_page_uses_full_canvas_and_navigation_resumes_with_a_pair() {
         window.draw(Some(Key::ArrowLeft));
         window.wait_for("(2/10)");
 
-        // Moving the unchanged window to a wider monitor updates grouping,
-        // preserves the current file, and ignores an equivalent DPI scale.
         for size in [egui::vec2(3000., 760.), egui::vec2(1500., 380.)] {
             window.monitor_size = Some(size);
             window.wait_for("(1–2/10)");
             window.wait_for("02.png");
         }
-        // Temporary missing or invalid monitor data keeps the last grouping.
         for size in [
             None,
             Some(egui::Vec2::ZERO),
@@ -332,7 +325,6 @@ fn cold_and_rapid_navigation_keep_a_photo_until_the_target_is_ready() {
     let first_texture = window.photo_texture();
     let first_geometry = window.photo_rects();
 
-    // Thumbnail navigation arrives after this frame's canvas was painted.
     let next = window.label_position("2");
     window.pointer(next.x, next.y);
     let events = [true, false].map(|pressed| Event::PointerButton {
@@ -363,8 +355,6 @@ fn cold_and_rapid_navigation_keep_a_photo_until_the_target_is_ready() {
         std::thread::sleep(Duration::from_millis(1));
     }
 
-    // Request multiple targets without waiting for their decoder results.
-    // The final requested file is the square third image (2 -> 3 -> 1 -> 3).
     for key in [Key::ArrowRight, Key::ArrowRight, Key::ArrowLeft] {
         let (text, image) = window.draw(Some(key));
         assert!(image, "Rapid navigation submitted a blank frame: {text}");
@@ -385,7 +375,6 @@ fn cold_and_rapid_navigation_keep_a_photo_until_the_target_is_ready() {
         std::thread::sleep(Duration::from_millis(1));
     };
     assert_ne!(third_texture, first_texture);
-    // A late result for an earlier request must not replace the final target.
     for _ in 0..20 {
         assert!(window.draw(None).1);
         assert_eq!(window.photo_texture(), third_texture);
@@ -396,7 +385,6 @@ fn cold_and_rapid_navigation_keep_a_photo_until_the_target_is_ready() {
 #[test]
 fn thumbnail_focus_tracks_the_whole_spread_and_preserves_the_clicked_page() {
     let mut window = TestWindow::sample();
-    // These portrait fixtures must fit the half-width slots for this two-page test.
     window.screen_size.x = 1280.;
     window.reveal_controls();
     window.wait_for("(1/5)");
@@ -410,8 +398,6 @@ fn thumbnail_focus_tracks_the_whole_spread_and_preserves_the_clicked_page() {
     window.wait_for("02 Pelagic.png");
     assert_eq!(focused_thumbnail_pages(&window), [1, 2]);
 
-    // Direct layout commands preserve the current page, and reading direction
-    // never changes focus membership.
     window.draw(Some(Key::OpenBracket));
     assert_eq!(focused_thumbnail_pages(&window), [1, 2]);
     window.draw(Some(Key::P));
@@ -454,7 +440,6 @@ fn thumbnail_focus_respects_a_single_cover_and_reversed_spreads() {
     window.draw(Some(Key::Home));
     assert_eq!(focused_thumbnail_pages(&window), [1]);
 
-    // A single-page view contains the same current page when leaving a spread.
     window.click(window.label_position("3"));
     window.draw(Some(Key::P));
     assert_eq!(focused_thumbnail_pages(&window), [3]);
@@ -469,7 +454,7 @@ fn wheel_navigation_counts_events_instead_of_magnitude_or_smooth_scroll_frames()
     let mut window = TestWindow::sample_with_modifier_gestures();
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H)); // Keep the page counter visible without opening metadata.
+    window.draw(Some(Key::H));
     window.pointer(540., 380.);
     window.time += 0.1;
     window.draw(None);
@@ -488,8 +473,6 @@ fn wheel_navigation_counts_events_instead_of_magnitude_or_smooth_scroll_frames()
             text.contains(&expected),
             "Wheel delta {delta} did not move exactly once: {text}"
         );
-        // egui continues smoothing large wheel deltas over several frames.
-        // Those frames must never turn into extra page-navigation commands.
         for _ in 0..12 {
             let text = window.draw(None).0;
             assert!(

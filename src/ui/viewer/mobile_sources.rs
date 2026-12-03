@@ -1,4 +1,3 @@
-//! Connect bounded native imports to stable local library identities.
 use super::*;
 use crate::core::documents::ImportBatch;
 
@@ -57,8 +56,6 @@ impl Viewer {
             .as_ref()
             .is_some_and(ImportBatch::is_seed)
     }
-    /// Native metadata has resolved exactly one current page. The same import
-    /// continues building its list, so do not scan partially populated files.
     #[cfg(any(target_os = "ios", test))]
     pub(super) fn accept_mobile_seed(&mut self, selection: ImportBatch) {
         if !selection.is_seed() || selection.files().len() != 1 {
@@ -79,7 +76,6 @@ impl Viewer {
         self.folder_watch = None;
         self.checked.clear();
         self.undo_history.clear();
-        // A partial list must not overwrite saved source/recent metadata.
         self.library.remember = None;
         self.mobile_selection = Some(selection);
         self.library_preview_import_accepted();
@@ -135,12 +131,9 @@ impl Viewer {
             .as_ref()
             .is_some_and(|current| current.is_seed() && current.same_import(&selection))
         {
-            // Same files and provider capabilities: keep the current texture,
-            // in-flight visible ticket, focus, zoom and navigation settings.
             self.sorting.stamps = selection.sort_metadata();
             self.refresh_folder(selection.files().to_vec(), &[]);
             let listing = self.media.request_folder(selection.directory().to_owned());
-            // Imported copies change only through a new import, not on disk.
             self.media.stop_folder_watch(listing);
             self.listing = Some(listing);
             self.folder_watch = self.listing;
@@ -153,8 +146,6 @@ impl Viewer {
             self.queue_images();
             return;
         }
-        // open() records the previous page while its source mapping is alive.
-        // Only after it resets the old view do we replace its owned copies.
         self.open(path);
         if let Some(listing) = self.listing {
             self.media.stop_folder_watch(listing);
@@ -293,8 +284,6 @@ mod tests {
                     Some([source].as_slice()),
                     "The real bookmark click must start the deferred native request"
                 );
-                // The native provider deliberately has not published a result.
-                // Observe every intervening frame, not just the final screen.
                 for frame in 0..20 {
                     draw(&mut app, &ctx, &mut time, Vec::new());
                     assert!(ctx.read_response(menu).is_none(), "menu flashed at {frame}");
@@ -303,7 +292,6 @@ mod tests {
                         "library vanished at {frame}"
                     );
                 }
-                // An empty/cancelled selection must leave the library intact.
                 app.accept_mobile_selection(ImportBatch::new(root.path()).unwrap());
                 draw(&mut app, &ctx, &mut time, Vec::new());
                 assert!(ctx.read_response(menu).is_none());
@@ -379,8 +367,6 @@ mod tests {
         let (mut app, ctx) = window(root.path());
         app.accept_mobile_selection(selection);
         wait(&mut app, &ctx);
-        // The complete navigable list is available even while the provider
-        // deliberately withholds every original's bytes.
         assert_eq!(app.files.len(), 20);
         assert_eq!(std::fs::metadata(&first).unwrap().len(), 0);
         assert!(app.pictures.is_empty());
@@ -393,8 +379,6 @@ mod tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(crate::core::library::thumbnail_key(&first), Some(key));
-        // Metadata receives the real original, while untouched pages still
-        // have no copied pixels and the user's source remains read-only.
         assert!(crate::core::metadata::read(&first).is_ok());
         assert_eq!(std::fs::metadata(&app.files[19]).unwrap().len(), 0);
     }
@@ -463,8 +447,6 @@ mod tests {
             app.collect(&ctx);
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Background results must not cancel a finger drag or change its
-        // next-page ordering. Reorder once idle, even without another event.
         assert_eq!(app.files, [large.clone(), small.clone(), unread.clone()]);
         assert!(app.touch_gesture.active());
         assert!(app.sorting.deferred_size_pending);
@@ -479,8 +461,6 @@ mod tests {
         assert_eq!(app.files, [large.clone(), small.clone(), unread.clone()]);
         assert_eq!(app.files[app.focus_index], large);
 
-        // A new listing still exposes frozen provider stamps, then the import
-        // overlay restores exact known sizes without opening any more originals.
         app.listing = Some(app.media.request_folder(app.folder.clone().unwrap()));
         app.folder_watch = app.listing;
         wait(&mut app, &ctx);
@@ -535,8 +515,6 @@ mod tests {
         assert_eq!(names(&app), ["02-old.png", "01-new.png", "00-unknown.png"]);
         assert_eq!(app.sorting.stamps[&copy].modified, None);
 
-        // App-owned copies are listed once, not polled: a local change to a
-        // staging file publishes nothing, and sorting keeps provider metadata.
         std::fs::OpenOptions::new()
             .append(true)
             .open(&copy)
@@ -544,7 +522,6 @@ mod tests {
             .write_all(&[0])
             .unwrap();
         let watch = app.folder_watch.unwrap();
-        // Several poll intervals (350 ms each).
         std::thread::sleep(Duration::from_millis(1200));
         assert_eq!(
             app.media.folder_stamps(watch)[&copy].bytes,
@@ -566,7 +543,6 @@ mod tests {
         let image = std::fs::read(crate::app::sample_path().unwrap()).unwrap();
         let sources = root.path().join("document-sources");
         let mut selection = ImportBatch::new_folder(root.path()).unwrap();
-        // The selected image arrives first, then its accessible neighbors.
         for name in ["page10.png", "page2.png", "page20.png"] {
             selection.add(name, image.as_slice()).unwrap();
         }
@@ -586,8 +562,6 @@ mod tests {
         );
         assert_eq!(app.files[0].file_name().unwrap(), "page2.png");
         assert_eq!(app.files[2].file_name().unwrap(), "page20.png");
-        // A later reopen still starts at the saved page rather than the first
-        // item returned by MediaStore's new query order.
         let mut reopened = ImportBatch::new_folder(root.path()).unwrap();
         for name in ["page2.png", "page10.png", "page20.png"] {
             reopened.add(name, image.as_slice()).unwrap();
@@ -662,7 +636,6 @@ mod tests {
                     && entry.folder == source
                     && entry.image.as_ref() == Some(&logical))
         );
-        // Defensive file targeting refuses marker paths even if one is injected.
         app.files = vec![logical];
         app.focus_index = 0;
         assert!(app.file_targets().is_empty());

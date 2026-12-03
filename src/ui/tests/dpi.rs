@@ -54,7 +54,6 @@ fn desktop_percent_follows_os_scale_independently_of_ui_zoom() {
             assert!(
                 canvas.center().distance(photo.center()) <= 0.71 / window.ctx.pixels_per_point()
             );
-            // 50% on a 2x desktop is still backing-pixel 1:1, including odd heights.
             if native == 2. {
                 for coordinate in [photo.min.x, photo.min.y] {
                     let pixel = coordinate * window.ctx.pixels_per_point();
@@ -107,7 +106,6 @@ fn desktop_fit_geometry_and_small_image_cap_use_os_points() {
             assert_eq!(window.photo_rects(), (canvas, photo));
 
             let window = picture(&small, native, ui_zoom, "fit");
-            // The default 400% small-image cap follows the same unit as manual zoom.
             assert_os_size(&window, egui::vec2(160., 120.));
         }
     }

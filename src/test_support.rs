@@ -1,4 +1,3 @@
-//! Reproducible fixtures must not depend on a developer's private AI workspace.
 pub(crate) fn root() -> std::path::PathBuf {
     let root = std::env::var_os("CARGO_TARGET_DIR")
         .map(std::path::PathBuf::from)

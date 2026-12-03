@@ -1,12 +1,6 @@
-//! Small, read-only OS memory probes. All quantities are bytes.
-//!
-//! These are advisory snapshots, not allocation guarantees or GPU-memory
-//! measurements. Keep OS access off the rendering thread.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Snapshot {
-    /// Physical RAM on desktop/Android; iOS uses the smaller effective app
-    /// allocation ceiling (current footprint + current OS-provided headroom).
     pub total: u64,
     pub available: u64,
 }
@@ -20,15 +14,12 @@ impl Snapshot {
     }
 }
 
-/// Returns None when the OS cannot provide a usable reading. Zero available
-/// bytes is a valid, critical reading and must not be treated as probe failure.
 pub fn snapshot() -> Option<Snapshot> {
     platform_snapshot()
 }
 
 #[cfg(windows)]
 fn platform_snapshot() -> Option<Snapshot> {
-    // MEMORYSTATUSEX from the public Win32 sysinfoapi.h ABI.
     #[repr(C)]
     #[derive(Default)]
     struct MemoryStatus {
@@ -68,9 +59,6 @@ fn platform_snapshot() -> Option<Snapshot> {
 
 #[cfg(target_os = "linux")]
 fn platform_snapshot() -> Option<Snapshot> {
-    // MemAvailable includes reclaimable memory and kernel reserves. MemFree
-    // alone would incorrectly classify a healthy file cache as pressure.
-    // This desktop probe reports host RAM, not per-container cgroup limits.
     parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)
 }
 
@@ -129,9 +117,6 @@ fn platform_snapshot() -> Option<Snapshot> {
         return None;
     }
 
-    // HOST_VM_INFO has a stable 15-natural_t layout (vm_statistics_data_t).
-    // Request that public legacy flavor, avoiding platform-dependent padding
-    // and newer vm_statistics64 revisions. Its page gauges are still u32.
     const HOST_VM_INFO: i32 = 2;
     let mut pages = [0u32; 15];
     let mut count = pages.len() as u32;
@@ -152,9 +137,6 @@ fn platform_snapshot() -> Option<Snapshot> {
     if page_result != 0 || stats_result != 0 || count < 3 || page_size == 0 {
         return None;
     }
-    // Approximate available RAM as free + inactive, including potentially
-    // reclaimable cached pages. Speculative pages already belong to free;
-    // purgeable pages overlap the queues and must not be added again.
     let available_pages = u64::from(pages[0]) + u64::from(pages[2]);
     Snapshot::checked(total, available_pages.saturating_mul(page_size as u64))
 }
@@ -251,8 +233,6 @@ mod tests {
     #[test]
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn native_snapshot_has_consistent_byte_units() {
-        // A restricted sandbox may deny this probe. If available, verify the
-        // ABI/unit contract without depending on the host's current RAM use.
         if let Some(value) = snapshot() {
             assert!(value.total >= 1024 * 1024);
             assert!(value.available <= value.total);

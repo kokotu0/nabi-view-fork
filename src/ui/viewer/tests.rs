@@ -35,7 +35,6 @@ fn shortcut_editing_and_search_block_repeated_quit_and_native_close() {
             ctrl: !cfg!(target_os = "macos"),
             ..Default::default()
         };
-        // egui 0.37 reports modifier keys too: they must not finish key capture.
         let _ = ctx.run_pass(
             egui::RawInput {
                 events: vec![egui::Event::Key {
@@ -108,7 +107,6 @@ fn shortcut_editing_and_search_block_repeated_quit_and_native_close() {
                 .values()
                 .any(|v| v.commands.contains(&egui::ViewportCommand::CancelClose))
         );
-        // A minimized window only receives logic, but capture must still guard it.
         input
             .viewports
             .get_mut(&egui::ViewportId::ROOT)
@@ -123,7 +121,6 @@ fn shortcut_editing_and_search_block_repeated_quit_and_native_close() {
                 .values()
                 .any(|commands| { commands.contains(&egui::ViewportCommand::CancelClose) })
         );
-        // An intentional all-window request from another viewer still wins.
         app.closing_all = true;
         let output = ctx.run_ui(input, |ui| {
             let mut frame = eframe::Frame::_new_kittest();
@@ -198,7 +195,6 @@ fn mobile_safe_area_is_applied_once_to_viewport_content_and_popups() {
         ..Default::default()
     });
     let pointer = egui::pos2(120., 200.);
-    // Native integrations only send the inset again on a window-state change.
     for native_insets in [Some(native), None] {
         let mut input = egui::RawInput {
             screen_rect: Some(screen),
@@ -226,7 +222,6 @@ fn mobile_safe_area_is_applied_once_to_viewport_content_and_popups() {
             assert_eq!(clip, safe);
         });
     }
-    // None must also be cleared when the integration omits the screen rectangle.
     let mut input = egui::RawInput::default();
     prepare_mobile_safe_area(&ctx, &mut input, [177., 0., 102., 0.]);
     assert_eq!(input.safe_area_insets, Some(Default::default()));
@@ -274,7 +269,6 @@ fn adaptive_spreads_follow_monitor_aspect_and_never_skip_pages() {
     assert!(!width_limited([800, 1200], egui::vec2(1920., 1080.)));
     assert!(width_limited([1600, 1200], egui::vec2(1080., 1920.)));
     assert!(!width_limited([0, 100], egui::vec2(1920., 1080.)));
-    // All possible standalone combinations in a seven-page folder.
     for mask in 0u32..128 {
         for cover in [false, true] {
             let span = |i| adaptive_focus_span(i, 7, true, cover, false, |j| mask & (1 << j) != 0);
@@ -415,7 +409,6 @@ fn slideshow_interval_shortcuts_repeat_with_configured_timing_and_stop() {
         );
         tick(&mut app, 2.01, vec![event(false, false)], true);
 
-        // Opening a setting/menu/text input must cancel a held shortcut.
         for block in 0..3 {
             let time = 3. + block as f64 * 2.;
             tick(&mut app, time, vec![event(true, false)], true);
@@ -750,7 +743,6 @@ fn pending_navigation_keeps_the_last_painted_texture_and_geometry() {
     let original = draw(&mut app);
     assert_eq!(original.len(), 1);
     app.focus(1);
-    // Simulate eviction and a slow decoder: only the presented handle owns the image.
     app.pictures.clear();
     for _ in 0..6 {
         assert_eq!(draw(&mut app), original);
@@ -996,7 +988,7 @@ fn legacy_mapping_is_listed_without_adding_default_keys() {
 }
 #[test]
 fn direct_open_keeps_middle_page_in_each_layout() {
-    let focus_index = 3; // Page 4 of 5 opened through the file manager.
+    let focus_index = 3;
     assert_eq!(page_focus_span(focus_index, 5, false, false), (3, 3));
     assert_eq!(page_focus_span(focus_index, 5, true, false), (2, 3));
     assert_eq!(page_focus_span(focus_index, 5, true, true), (3, 4));
@@ -1158,7 +1150,6 @@ fn idle_controls_repaint_only_to_finish_hiding() {
     use std::time::Duration;
 
     let (mut app, _) = bare_viewer();
-    // Observe only the toolbar scheduler, independently of startup work.
     let ctx = egui::Context::default();
     let frame = |app: &mut Viewer, time, events| {
         let input = egui::RawInput {
@@ -1180,7 +1171,6 @@ fn idle_controls_repaint_only_to_finish_hiding() {
     assert_eq!(frame(&mut app, 1., vec![]), Duration::MAX);
     assert!(app.controls_visible);
 
-    // After a long stationary hover the grace period starts on departure.
     frame(&mut app, 5., pointer(500., 300.));
     frame(&mut app, 5.01, vec![]);
     let delay = frame(&mut app, 5.02, vec![]);
@@ -1189,7 +1179,7 @@ fn idle_controls_repaint_only_to_finish_hiding() {
     assert_eq!(frame(&mut app, 5.06, vec![]), Duration::MAX);
     assert!(!app.controls_visible);
 
-    app.library.open = false; // The empty viewer shows its command menu.
+    app.library.open = false;
     assert_eq!(frame(&mut app, 6., vec![]), Duration::MAX);
     assert!(app.controls_visible);
 }
@@ -1393,7 +1383,6 @@ fn top_chrome_centers_visible_page_number_and_multilingual_filename() {
 #[test]
 fn phone_back_closes_the_topmost_layer_before_leaving_the_app() {
     let (mut app, ctx) = bare_viewer();
-    // The start destination is the last stop before leaving the app.
     assert!(app.library.open);
     assert!(!app.handle_back(&ctx));
     assert!(app.library.open);

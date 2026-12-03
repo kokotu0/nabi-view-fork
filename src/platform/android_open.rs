@@ -1,12 +1,9 @@
-//! Android picker reservations outlive a return to the viewer's home screen.
-//! Keep cancellation independent of the mutex held while copying a document.
 use std::sync::{
     Mutex,
     atomic::{AtomicU64, Ordering},
 };
 
 pub(super) struct OpenGate {
-    // Even nonzero values are live; the low bit cancels that reservation.
     request: AtomicU64,
     importing: AtomicU64,
     publication: Mutex<()>,
@@ -21,7 +18,6 @@ impl OpenGate {
         }
     }
 
-    /// Called only after Java successfully reserves its single picker/worker.
     pub(super) fn start<T>(&self, clear_completed: impl FnOnce() -> T) -> T {
         let _publication = self.publication.lock().unwrap();
         let next = (self.request.load(Ordering::Relaxed) | 1)
@@ -31,7 +27,6 @@ impl OpenGate {
         clear_completed()
     }
 
-    /// The caller clears only completion mailboxes, never the copying batch.
     pub(super) fn cancel<T>(&self, clear_completed: impl FnOnce() -> T) -> T {
         let _publication = self.publication.lock().unwrap();
         self.request.fetch_or(1, Ordering::AcqRel);
@@ -66,8 +61,6 @@ impl OpenGate {
         }
     }
 
-    /// Only the final rename and mailbox publication run here. Provider I/O,
-    /// serialization, fsync and disposal of copied files stay outside this gate.
     pub(super) fn publish<T>(&self, request: u64, publish: impl FnOnce() -> T) -> Option<T> {
         let _publication = self.publication.lock().unwrap();
         self.current(request).then(publish)
@@ -105,7 +98,6 @@ mod tests {
             gate.publish(old, || panic!("cancelled request published"))
                 .is_none()
         );
-        // A rejected Java reservation never calls start and cannot undo home.
         assert!(gate.request().is_none());
         gate.start(|| {});
         let new = gate.begin().unwrap();
@@ -153,7 +145,6 @@ mod tests {
                 .is_none()
         );
         gate.start(|| {});
-        // An old finish must not become current when a new picker is reserved.
         assert!(gate.importing().is_none());
         let new = gate.begin().unwrap();
         gate.publish(new, || *completion.lock().unwrap() = Some("new photo"));

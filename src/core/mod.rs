@@ -16,6 +16,4 @@ pub(crate) mod paths;
 pub(crate) mod photo_library;
 pub(crate) mod settings;
 
-/// Built for a phone. The desktop phone preview is a runtime mode instead;
-/// see `crate::app::is_mobile`.
 pub(crate) const NATIVE_MOBILE: bool = cfg!(any(target_os = "ios", target_os = "android"));

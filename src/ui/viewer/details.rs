@@ -1,5 +1,3 @@
-//! Keep the small presentation image while a visible original-resolution crop
-//! is decoded. Only the two displayed pages have detail textures or requests.
 use super::*;
 use crate::core::media::regions::{Area, MAX_REGION_PIXELS, MAX_REGION_SIDE, Request, Worker};
 
@@ -31,8 +29,6 @@ mod tests {
         let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024., 2048.));
         let clip = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(256., 1024.));
         let path = Path::new("rotation-detail-test.png");
-        // The display's upper-left quarter is the source's bottom-left
-        // quadrant after a clockwise rotation, with one texel per pixel.
         let _ = ctx.run_pass(egui::RawInput::default(), |ctx| {
             ctx.root_ui(|ui| {
                 details.paint(
@@ -242,7 +238,6 @@ impl Details {
         ));
         let lo = source.min;
         let hi = source.max;
-        // A surrounding 128-source-pixel band avoids restarting at every pointer pixel.
         let start = [
             ((lo.x * size.x).floor().max(0.) as u32 / 128) * 128,
             ((lo.y * size.y).floor().max(0.) as u32 / 128) * 128,
@@ -282,8 +277,6 @@ impl Details {
                 )
             })
             .sum::<usize>();
-        // Include the retained float source, FP16 texture and SDR fallback.
-        // Preserve wide/tall crops instead of budgeting an unused square.
         let pixel_budget =
             (self.budget.saturating_sub(other_bytes) / 28).min(MAX_REGION_PIXELS as usize);
         let area_pixels = f64::from(area.width) * f64::from(area.height);
@@ -345,8 +338,6 @@ impl Details {
             hdr: hdr.clone(),
             handle: handle.clone(),
             rect: tile,
-            // Retain the page slot so a later canvas resize/recentering can
-            // move this tile together with the base image without clipping it.
             clip,
             backdrop: rect,
         })

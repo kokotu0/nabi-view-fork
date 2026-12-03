@@ -1,4 +1,3 @@
-// Build-time artwork only. Finder supplies the two draggable file icons.
 #import <Cocoa/Cocoa.h>
 
 static NSColor *color(CGFloat r, CGFloat g, CGFloat b) {

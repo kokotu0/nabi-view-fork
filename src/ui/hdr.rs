@@ -1,5 +1,3 @@
-//! FP16 native textures for real HDR swapchains, with an SDR fallback selected
-//! when the current display cannot present extended luminance.
 use crate::core::media::color::HdrImage;
 use eframe::{egui, egui_wgpu::RenderState, wgpu};
 use std::sync::{Arc, Mutex};
@@ -62,8 +60,6 @@ impl Texture {
             range: Mutex::new((headroom, scale)),
         })
     }
-    /// Refresh retained linear pixels when the window moves between SDR/HDR
-    /// displays or available EDR headroom changes. Call before selecting id().
     pub fn active(&self) -> bool {
         let current = *self.display.lock().unwrap();
         if current.0 <= 1. {
@@ -95,9 +91,6 @@ impl Drop for Texture {
     }
 }
 
-// Bound the application's conversion scratch space. Queue::write_texture may
-// retain its own staging copies until submission; those are separate from this
-// reused row buffer and are not a promise of one-MiB total driver memory.
 const HALF_UPLOAD_BYTES: usize = 1024 * 1024;
 fn upload_half_texture(
     queue: &wgpu::Queue,
@@ -135,8 +128,6 @@ fn for_half_chunks(
     mut emit: impl FnMut(u32, u32, &[u8]),
 ) {
     let width = image.size[0];
-    // Current surfaces/region limits make one row at most 64 KiB. Keep a full
-    // row for future larger devices rather than creating zero-row chunks.
     let rows = (HALF_UPLOAD_BYTES / (width * 8)).max(1);
     let components = width * rows * 4;
     let mut pixels = Vec::with_capacity((image.rgba.len().min(components)) * 2);
@@ -159,8 +150,6 @@ fn half_pixels(image: &HdrImage, headroom: f32, scale: f32) -> Vec<u8> {
 fn half_pixels_into(rgba: &[f32], headroom: f32, scale: f32, out: &mut Vec<u8>) {
     for p in rgba.chunks_exact(4) {
         let y = (p[0] * 0.2126 + p[1] * 0.7152 + p[2] * 0.0722).max(0.);
-        // A smooth shoulder preserves SDR diffuse white and compresses only HDR
-        // highlights that exceed this screen's available extended headroom.
         let gain = if y > 1. {
             (1. + (headroom - 1.) * (1. - (-(y - 1.) / (headroom - 1.)).exp())) / y
         } else {
@@ -174,14 +163,12 @@ fn half_pixels_into(rgba: &[f32], headroom: f32, scale: f32, out: &mut Vec<u8>) 
     }
 }
 
-/// Headroom, content scale and UI reference white, all for this window's output.
 type Range = (f32, f32, f32);
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 const SDR: Range = (1., 1., 1.);
 
 pub(crate) struct Display {
     pub state: RenderState,
-    // Textures use the same sample as the renderer for the entire frame.
     content_range: Arc<Mutex<(f32, f32)>>,
     #[cfg(any(windows, target_os = "linux"))]
     monitor: Option<OutputMonitor>,
@@ -232,8 +219,6 @@ fn extended_surface(state: &RenderState) -> bool {
         && state.target_color_space == wgpu::SurfaceColorSpace::ExtendedSrgbLinear
 }
 
-// On these platforms the OS can adjust SDR reference white even for a static UI.
-// Probe off the rendering thread and wake the window only when the output changes.
 #[cfg(any(windows, target_os = "linux"))]
 struct OutputMonitor {
     latest: Arc<Mutex<Range>>,
@@ -270,7 +255,6 @@ impl OutputMonitor {
         std::thread::Builder::new()
             .name("display-luminance".into())
             .spawn(move || {
-                // Obtain the Win32 handle on the UI thread; keep its window alive during each read.
                 while let Some(window) = weak.upgrade() {
                     #[cfg(windows)]
                     let range = super::hdr_windows::display_range_for_window(
@@ -330,10 +314,6 @@ fn query_display_range(state: &RenderState) -> Range {
         let Some(display) = crate::platform::mobile::hdr_display() else {
             return SDR;
         };
-        // Android exposes live ratio, but no public API gives current SDR white
-        // in nits. Never derive it by dividing static desiredMax by live ratio.
-        // PQ content keeps the explicit 203-nit reference; absent ratio uses a
-        // documented nominal-white fallback only for an HDR-capable display.
         let headroom = display
             .hdr_sdr_ratio
             .or_else(|| display.desired_max_nits.map(|nits| nits / 203.))
@@ -413,7 +393,6 @@ mod tests {
                 ..Default::default()
             },
         );
-        // Also exercise the OS reference-white uniform on the real shader.
         renderer.set_output_white_scale(2.);
         let extent = wgpu::Extent3d {
             width: 1,
@@ -433,8 +412,6 @@ mod tests {
             })
         };
         let fade = 128. / 255.;
-        // Cover both linear native pixels and ordinary egui gamma-premultiplied
-        // textures. Alpha/fade must be applied in linear space on FP16 surfaces.
         for (name, hdr_alpha, tint, expected) in [
             (
                 "opaque HDR",
@@ -487,8 +464,6 @@ mod tests {
                 view_formats: &[],
             });
             if let Some(alpha) = hdr_alpha {
-                // Same bounded upload as new()/active(); ample headroom leaves the
-                // reference pixel within FP16 roundoff of 4/2/1 before alpha.
                 upload_half_texture(
                     &queue,
                     &source,

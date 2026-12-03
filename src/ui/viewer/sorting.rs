@@ -29,7 +29,6 @@ fn compare(a: &Key, b: &Key, by: &str, descending: bool) -> Ordering {
     };
     let order = if let Some((a, b)) = numeric {
         match (a, b) {
-            // Missing provider/archive metadata stays last in either direction.
             (Some(_), None) => return Ordering::Less,
             (None, Some(_)) => return Ordering::Greater,
             _ => a.cmp(&b).then_with(natural),
@@ -46,10 +45,7 @@ fn compare(a: &Key, b: &Key, by: &str, descending: bool) -> Ordering {
 }
 
 impl Viewer {
-    /// Pure in-memory ordering: filesystem/provider work belongs to workers.
     pub(super) fn sorted_files(&self, files: Vec<PathBuf>) -> Vec<PathBuf> {
-        // The normal folder worker already publishes natural order. Avoid
-        // allocating per-name keys on the first/default display of large lists.
         if self.settings.sort_by == "natural"
             && !self.settings.sort_descending
             && files.windows(2).all(|pair| {
@@ -74,8 +70,6 @@ impl Viewer {
                     && crate::core::documents::deferred_stamp(&path)
                         .is_some_and(|(bytes, _)| bytes == 0)
                 {
-                    // PhotoKit lists names without original byte counts. Keep
-                    // unread sizes last in either direction, not as zero bytes.
                     crate::core::documents::deferred_size(&path)
                 } else {
                     bytes
@@ -231,7 +225,6 @@ mod tests {
         assert_eq!(names(&app), ["10.png", "2.png"]);
         assert_eq!(app.files[app.focus_index], random_focused);
         assert!(app.media.folder_stamps(u64::MAX - 1).is_empty());
-        // Sorting uses the captured worker metadata, never a fresh UI stat.
         for path in &app.files {
             std::fs::remove_file(path).unwrap();
         }

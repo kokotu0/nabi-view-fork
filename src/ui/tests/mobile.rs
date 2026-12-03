@@ -67,7 +67,6 @@ fn phone_current_thumbnail_taps_toggle_checks_without_moving_or_zooming() {
     let zoomed = window.photo_rects().1;
     assert!(zoomed.width() > window.photo_rects().0.width());
 
-    // Consecutive taps remain thumbnail actions even within the double-tap delay.
     tap_thumbnail(&mut window, 1);
     assert_eq!(checked_sample_pages(&window), [1]);
     tap_thumbnail(&mut window, 1);
@@ -101,7 +100,6 @@ fn phone_current_thumbnail_taps_toggle_checks_without_moving_or_zooming() {
     tap_thumbnail(&mut window, 2);
     assert_eq!(checked_sample_pages(&window), [1]);
 
-    // Returning to a checked page first navigates, then a further tap unchecks it.
     tap_thumbnail(&mut window, 1);
     assert_eq!(focused_thumbnail_pages(&window), [1]);
     assert_eq!(checked_sample_pages(&window), [1]);
@@ -177,7 +175,6 @@ fn tablet_current_spread_thumbnails_toggle_independently_in_both_directions() {
     tap_thumbnail(&mut window, 2);
     assert_eq!(checked_sample_pages(&window), [2]);
 
-    // The keyboard check command keeps its existing whole-spread behavior.
     window.draw(Some(Key::Space));
     settle_checks(&mut window);
     assert_eq!(checked_sample_pages(&window), [1, 2]);
@@ -199,7 +196,7 @@ fn phone_rotation_preserves_manual_backing_pixel_zoom_page_and_checks() {
     window.wait_for_texture_replacement(previous);
     tap_thumbnail(&mut window, 2);
     window.draw(Some(Key::Num1));
-    window.draw(Some(Key::Equals)); // From actual pixels to an explicit 125%.
+    window.draw(Some(Key::Equals));
     let source = window
         ._images
         .as_ref()
@@ -226,12 +223,78 @@ fn phone_rotation_preserves_manual_backing_pixel_zoom_page_and_checks() {
 }
 
 #[test]
-fn idle_thumbnail_scrollbar_is_visible_only_when_the_rail_overflows() {
+fn phone_rotation_fits_spreads_before_reserving_chrome() {
+    let _phone = PhonePreview::enter();
+    let images = tempfile::tempdir().unwrap();
+    for name in ["1.png", "2.png"] {
+        image::RgbImage::new(750, 764)
+            .save(images.path().join(name))
+            .unwrap();
+    }
+    let mut window = TestWindow::open_with_settings(
+        Some(images.path().join("1.png")),
+        &crate::core::settings::Settings {
+            spread: true,
+            ..Default::default()
+        },
+    );
+    window.monitor_size = Some(egui::vec2(402., 874.));
+    window.screen_size = egui::vec2(402., 778.);
+    window.wait_for("(1/2)");
+    window.screen_size = egui::vec2(750., 382.);
+    window.wait_for("(1–2/2)");
+    window.time += 0.3;
+    settle_checks(&mut window);
+    let wait_for_pair = |window: &mut TestWindow, slot_width: f32| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            window.draw(None);
+            let widths: Vec<_> = window
+                .paint
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Mesh(m)
+                        if window.is_photo_texture(m.texture_id)
+                            && (s.clip_rect.width() - slot_width).abs() < 1. =>
+                    {
+                        Some(m.calc_bounds().width())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if widths.len() == 2 {
+                return widths;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Both spread pages should be painted"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let visible = wait_for_pair(&mut window, 297.);
+    let fullscreen = window.titlebar_icon("fullscreen").rect.center();
+    window.click(fullscreen);
+    let full = wait_for_pair(&mut window, 375.);
+    assert!(!window.titlebar_visible());
+    assert!(
+        full.iter()
+            .zip(visible)
+            .all(|(full, visible)| *full > visible)
+    );
+    window.click(egui::pos2(375., 191.));
+    window.wait_for("(1–2/2)");
+    window.screen_size = egui::vec2(402., 778.);
+    window.wait_for("(1/2)");
+}
+
+#[test]
+fn mobile_thumbnail_scrollbar_stays_hidden_even_when_the_rail_overflows() {
     let _phone = PhonePreview::enter();
     let mut window = TestWindow::sample();
     window.screen_size = egui::vec2(844., 230.);
     window.wait_for("(1/5)");
-    for (height, overflows) in [(230., true), (520., false)] {
+    for height in [230., 520.] {
         window.screen_size.y = height;
         window.draw(None);
         window.time += 1.;
@@ -244,7 +307,7 @@ fn idle_thumbnail_scrollbar_is_visible_only_when_the_rail_overflows() {
                     && (10. ..canvas.height() - 6.).contains(&r.rect.height())
                     && r.fill.r() > 0 && r.fill.a() > 0)
         });
-        assert_eq!(has_handle, overflows, "rail in a {height}-point window");
+        assert!(!has_handle, "rail in a {height}-point window");
     }
 }
 
@@ -265,8 +328,6 @@ fn landscape_rails_scroll_independently_and_follow_photo_navigation() {
     let right = window.titlebar_icon("spread").rect;
     assert!(right.left() >= canvas.right());
 
-    // Crossing into the photo with a finger that started on either rail
-    // must not start photo swipes, which would wrap to page 5 or 2 here.
     for start in [first, right.center()] {
         let destination = egui::pos2(canvas.center().x, start.y);
         drag_touch(&mut window, start, destination - start);
@@ -276,7 +337,6 @@ fn landscape_rails_scroll_independently_and_follow_photo_navigation() {
         assert_eq!(window.photo_rects().0, canvas);
     }
 
-    // Browse farther down the strip without dragging the photo or changing page.
     let top = egui::pos2(first.x, canvas.top() + 4.);
     let bottom = egui::pos2(first.x, canvas.bottom() - 7.);
     drag_touch(&mut window, bottom, top - bottom);
@@ -322,7 +382,6 @@ fn phone_thumbnail_repeated_taps_keep_random_mode_checks_disabled() {
     });
     window.screen_size = egui::vec2(390., 844.);
     window.wait_for("(1/5)");
-    // Finish the initial Area layout/fade before using its button coordinates.
     window.time += 0.25;
     settle_checks(&mut window);
     window.click(window.titlebar_icon("random").rect.center());
@@ -368,9 +427,9 @@ fn phone_bars_stay_visible_and_fullscreen_taps_restore_them() {
     window.wait_for("(1/5)");
     window.time += 5.;
     window.click(egui::pos2(195., 400.));
-    window.draw(Some(Key::H)); // The desktop hide-controls command cannot hide phone bars.
+    window.draw(Some(Key::H));
     window.draw(Some(Key::I));
-    window.draw(Some(Key::I)); // Closing metadata used to hide the mobile bars too.
+    window.draw(Some(Key::I));
     window.draw(None);
     assert!(window.titlebar_visible());
     assert!(window.draw(None).0.contains("(1/5)"));
@@ -383,8 +442,6 @@ fn phone_bars_stay_visible_and_fullscreen_taps_restore_them() {
             .is_none()
     );
 
-    // The fullscreen button replaces the mobile pin. Top/bottom letterboxes
-    // and the photograph itself must all offer the same way back.
     for position in [
         egui::pos2(5., 5.),
         egui::pos2(195., 400.),
@@ -401,8 +458,6 @@ fn phone_bars_stay_visible_and_fullscreen_taps_restore_them() {
         assert_eq!(window.photo_rects().0, normal_canvas);
     }
 
-    // Metadata covers the canvas with interactive text, but a fullscreen tap
-    // still exits instead of requiring a tap on an uncovered part of the photo.
     window.draw(Some(Key::I));
     window.draw(Some(Key::F));
     window.draw(None);
@@ -411,7 +466,6 @@ fn phone_bars_stay_visible_and_fullscreen_taps_restore_them() {
     window.draw(None);
     assert!(window.titlebar_visible());
 
-    // A long press in fullscreen opens a menu whose actions still receive taps.
     window.draw(Some(Key::I));
     window.draw(Some(Key::F));
     let hold = egui::pos2(195., 400.);
@@ -478,7 +532,6 @@ fn phone_horizontal_drags_pan_when_zoomed_and_swipe_at_fit_or_fullscreen() {
     drag_touch(&mut window, egui::pos2(110., 400.), egui::vec2(160., -5.));
     window.wait_for("(1/5)");
 
-    // Enlarged photos keep the same page for both vertical and horizontal pan.
     for _ in 0..4 {
         window.draw(Some(Key::Equals));
     }
@@ -495,7 +548,6 @@ fn phone_horizontal_drags_pan_when_zoomed_and_swipe_at_fit_or_fullscreen() {
     assert!((horizontally_panned.height() - panned.height()).abs() < 1.);
     assert!(window.draw(None).0.contains("(1/5)"));
 
-    // A new drag after returning to fit regains page navigation.
     window.draw(Some(Key::Num0));
     window.draw(None);
     assert!(
@@ -510,7 +562,6 @@ fn phone_horizontal_drags_pan_when_zoomed_and_swipe_at_fit_or_fullscreen() {
     window.wait_for("(2/5)");
     window.wait_for_texture_replacement(previous);
 
-    // Fullscreen keeps the fit-mode swipe and does not treat it as an exit tap.
     window.draw(Some(Key::F));
     window.draw(None);
     drag_touch(&mut window, start, egui::vec2(-160., 0.));
@@ -608,7 +659,6 @@ fn tablet_settings_adapt_to_rotation_and_split_screen() {
     for _ in 0..3 {
         window.draw(None);
     }
-    // A full-width tablet exposes categories alongside the selected page.
     let text = window.draw(None).0;
     assert!(
         text.lines()
@@ -623,8 +673,6 @@ fn tablet_settings_adapt_to_rotation_and_split_screen() {
     window.click(window.label_position(crate::i18n::tr("data")));
     window.draw(None);
 
-    // Resizing to a narrow multitasking window swaps in the category picker,
-    // retaining the selected page. Re-expanding restores the sidebar.
     for (size, sidebar) in [
         (egui::vec2(507., 1194.), false),
         (egui::vec2(1194., 834.), true),
@@ -672,7 +720,6 @@ fn phone_uses_desktop_bars_without_zoom_and_hides_desktop_commands() {
             window.draw(None);
         }
         let screen = window.ctx.viewport_rect();
-        // Two-page spreads are offered only when the screen is wider than tall.
         let landscape = screen.width() > screen.height();
         assert_eq!(
             window
@@ -682,7 +729,6 @@ fn phone_uses_desktop_bars_without_zoom_and_hides_desktop_commands() {
             landscape,
             "Spread control visibility at {width} points"
         );
-        // The desktop top bar, status bar and thumbnail strip are all present.
         for name in ["orientation", "fullscreen", "open", "menu", "random"] {
             let response = window
                 .ctx
@@ -710,7 +756,6 @@ fn phone_uses_desktop_bars_without_zoom_and_hides_desktop_commands() {
                 .memory(|m| m.area_rect(egui::Id::unique("thumbnails")))
                 .is_some()
         );
-        // Pinch zooms on phones; the zoom field and window commands are desktop-only.
         assert!(
             window
                 .ctx
@@ -851,7 +896,6 @@ fn window_mode_hides_orientation_and_preserves_saved_preference_and_keys() {
         .unwrap();
     window.click(menu.rect.center());
 
-    // Change while the menu is open: both UI entry points follow the same state.
     for state in [Some(true), None, Some(false)] {
         window.app.set_mobile_windowed_for_test(state);
         for _ in 0..3 {
@@ -873,7 +917,6 @@ fn window_mode_hides_orientation_and_preserves_saved_preference_and_keys() {
             );
         }
         assert_eq!(serde_json::to_value(store.load().unwrap()).unwrap(), saved);
-        // Compact menus cover the top bar, so check it after closing the menu.
         window.draw(Some(Key::Escape));
         for _ in 0..3 {
             window.draw(None);
@@ -890,7 +933,6 @@ fn window_mode_hides_orientation_and_preserves_saved_preference_and_keys() {
     window.draw(Some(Key::F9));
     assert_eq!(serde_json::to_value(store.load().unwrap()).unwrap(), saved);
 
-    // A different window size is not a separate tablet/large-display policy.
     window.screen_size = egui::vec2(1200., 900.);
     window.app.set_mobile_windowed_for_test(Some(false));
     for _ in 0..3 {
@@ -940,7 +982,7 @@ fn phone_settings_show_data_resets_and_file_transfer() {
     let mut window = TestWindow::sample();
     window.screen_size = egui::vec2(390., 844.);
     window.wait_for("(1/5)");
-    window.draw(None); // History is saved after the first displayed image.
+    window.draw(None);
     let store = Store::in_directories(
         window._storage.path().join("config"),
         window._storage.path().join("state"),
@@ -959,7 +1001,6 @@ fn phone_settings_show_data_resets_and_file_transfer() {
     assert!(text.contains(crate::i18n::tr("export-settings")));
     assert!(text.contains(crate::i18n::tr("import-settings")));
 
-    // Press the reset button on the same row as "Reset data", then confirm.
     let row = window.label_position(crate::i18n::tr("reset-data"));
     let button = window
         .paint
@@ -990,7 +1031,7 @@ fn phone_preview_remembers_and_reopens_recent_folders() {
     let mut window = TestWindow::sample();
     window.screen_size = egui::vec2(320., 568.);
     window.wait_for("(1/5)");
-    window.draw(None); // History is saved after the first displayed image.
+    window.draw(None);
     let store = Store::in_directories(
         window._storage.path().join("config"),
         window._storage.path().join("state"),
@@ -1005,7 +1046,6 @@ fn phone_preview_remembers_and_reopens_recent_folders() {
         .unwrap();
     assert_eq!(store.recent().unwrap(), std::slice::from_ref(&dir));
 
-    // Reopening a recent folder starts at the page it showed last.
     window.draw(Some(Key::ArrowRight));
     window.wait_for("(2/5)");
 
@@ -1039,7 +1079,6 @@ fn phone_preview_remembers_and_reopens_recent_folders() {
         "Recent overlay did not close"
     );
 
-    // A new viewer restores the saved list and can reopen it in the same window.
     window.app = Viewer::new(
         &CreationContext::_new_kittest(window.ctx.clone()),
         None,

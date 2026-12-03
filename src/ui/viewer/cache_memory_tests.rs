@@ -144,8 +144,6 @@ fn recovered_budget_retries_neighbors_rejected_under_the_smaller_budget() {
     app.apply_memory_sample(memory(8 * 1024));
     assert!(app.cache_budget() > 0);
     assert!(app.prefetch_blocked.is_empty());
-    // Recovery is gradual. Reserve the first display frame before prefetch;
-    // animation workers are started only when their page becomes visible.
     while app.cache_budget() < app.cache_bytes() + media::prefetch_output_budget(app.fit_limit) {
         app.queue_prefetch();
         assert!(app.prefetch_ticket.is_none());
@@ -224,7 +222,6 @@ fn native_detail_keeps_the_preview_and_releases_pixels_under_pressure() {
         base.handle.size()[0] < 9000,
         "The full image must remain a bounded preview"
     );
-    // A reduced nonzero budget must release the previous native crop promptly.
     app.details.begin(&ctx, None, 1);
     assert_eq!(app.details.retained_bytes(), 0);
     app.apply_memory_sample(memory(128));

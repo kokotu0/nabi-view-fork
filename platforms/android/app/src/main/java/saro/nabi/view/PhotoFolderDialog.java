@@ -1,4 +1,3 @@
-// Android View API review 2026-11-16: https://developer.android.com/reference/android/widget/ListView
 package saro.nabi.view;
 
 import android.app.Activity;
@@ -35,8 +34,6 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
-/** Presentation only: the Activity owns permissions, queries and imports.
- * Uses recycled native rows, without decoding photos or creating new grants. */
 final class PhotoFolderDialog extends Dialog {
     interface Listener {
         void onFolder(PhotoFolders.Folder folder);
@@ -46,7 +43,6 @@ final class PhotoFolderDialog extends Dialog {
         void onRetry();
     }
 
-    // Shared with the Rust viewer's graphite surfaces and sky-blue actions.
     private static final int BACKGROUND = 0xff17191c, SURFACE = 0xff24282c;
     private static final int BORDER = 0xff363c41, INK = 0xffe7eaec, MUTED = 0xffa6afb4;
     private static final int ACCENT = 0xff78b9de, ON_ACCENT = 0xff10202a, ACCENT_SURFACE = 0xff2e414d;
@@ -77,8 +73,6 @@ final class PhotoFolderDialog extends Dialog {
         this.listener = listener;
         setOnCancelListener(ignored -> finish(listener::onCancel));
         setOnDismissListener(ignored -> {
-            // Dismiss from a selected action must not release the Activity's
-            // picker reservation before its permission/import handoff finishes.
             if (!finished) finish(listener::onCancel);
         });
     }
@@ -92,7 +86,6 @@ final class PhotoFolderDialog extends Dialog {
         window.setStatusBarColor(BACKGROUND);
         window.setNavigationBarColor(BACKGROUND);
         window.setDecorFitsSystemWindows(true);
-        // Install the decor before asking for its (initially pending) insets controller.
         window.getDecorView();
         styleSystemBars();
         WindowManager.LayoutParams attributes = window.getAttributes();
@@ -172,8 +165,6 @@ final class PhotoFolderDialog extends Dialog {
 
     private void rebuild() {
         root = vertical();
-        // Android 12 supports an app language through Rust, independently of
-        // the system Configuration. Match the same catalog that provides text.
         root.setLayoutDirection(rtl.getAsBoolean() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         root.setAccessibilityPaneTitle(text.apply("open-folder"));
         root.setPadding(dp(20), dp(12), dp(20), dp(16));
@@ -210,7 +201,6 @@ final class PhotoFolderDialog extends Dialog {
         list.addHeaderView(listHeader(), null, false);
         if (state != State.READY || folders.isEmpty()) list.addFooterView(statusPanel(), null, false);
         list.setAdapter(new FolderAdapter());
-        // Keep folder rows free of tooltips so touch events reach ListView.
         list.setOnItemClickListener((parent, view, position, id) -> {
             int index = position - list.getHeaderViewsCount();
             if (state == State.READY && index >= 0 && index < folders.size()) {
@@ -350,8 +340,6 @@ final class PhotoFolderDialog extends Dialog {
             LinearLayout copy = vertical();
             copy.setPaddingRelative(dp(12), 0, dp(12), 0);
             name = label("", 16, INK, true);
-            // Real folder names may be long: wrap the complete name rather
-            // than collapsing different folders to identical ellipses.
             name.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
             copy.addView(name, matchWrap());
             path = label("", 12, MUTED, false);
@@ -392,8 +380,6 @@ final class PhotoFolderDialog extends Dialog {
         resize();
     }
 
-    // Android folding features span the host window. Removing them leaves
-    // the individual panels, including when a separating crease is a line.
     private Rect availablePane(Rect safe) {
         if (windowFolds.isEmpty()) return safe;
         Region usable = new Region(safe);
@@ -430,8 +416,6 @@ final class PhotoFolderDialog extends Dialog {
         int targetWidth = compact ? width : Math.min(dp(640), Math.max(1, width - gutter * 2));
         int targetHeight = compact ? height : Math.min(dp(720), Math.max(1, height - gutter * 2));
         WindowManager.LayoutParams current = getWindow().getAttributes();
-        // The window manager already removes fitInsetsTypes before applying
-        // gravity. Position against that safe frame even in multi-window.
         int x = pane.centerX() - safe.centerX();
         int y = pane.centerY() - safe.centerY();
         if (current.gravity != Gravity.CENTER || current.x != x || current.y != y
@@ -494,7 +478,6 @@ final class PhotoFolderDialog extends Dialog {
         return new RippleDrawable(ColorStateList.valueOf(0x3578b9de), shape(color, radius, 0), shape(Color.WHITE, radius, 0));
     }
 
-    /** Small stroked icons match the viewer toolbar; no bitmap or font dependency. */
     private final class Glyph extends View {
         private final int kind;
         private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);

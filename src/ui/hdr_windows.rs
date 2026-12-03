@@ -1,10 +1,3 @@
-//! Read-only luminance information for the window's actual Windows output.
-//!
-//! HDR pixels use a fixed 203-nit scene reference; Windows scRGB uses 80 nits
-//! per linear unit. SDR UI white follows the user's separate Windows slider.
-//! Neither value is a measured guarantee of the panel's full-frame brightness.
-//! API review: 2026-11-11, Microsoft DISPLAYCONFIG_SDR_WHITE_LEVEL and
-//! DXGI_OUTPUT_DESC1. Keep the two normalization factors separate in rendering.
 
 #[cfg(windows)]
 use windows::{
@@ -28,9 +21,6 @@ use windows::{
     core::Interface,
 };
 
-/// `(HDR peak / 203 nits, SDR UI white / 80 nits)` for a supplied window.
-/// Inactive windows remain tied to their own monitor. `None` requests the SDR
-/// fallback on query failure, ambiguous cloned outputs or invalid driver data.
 #[cfg(windows)]
 pub(super) fn display_range_for_window(window: HWND) -> Option<(f32, f32)> {
     if window.is_invalid() {
@@ -78,8 +68,6 @@ pub(super) fn display_range_for_window(window: HWND) -> Option<(f32, f32)> {
 
 #[cfg(windows)]
 fn active_paths() -> Option<Vec<DISPLAYCONFIG_PATH_INFO>> {
-    // Display topology may change between sizing and reading. Retry boundedly
-    // as documented; never pair path indices with a different topology query.
     for _ in 0..3 {
         let (mut path_count, mut mode_count) = (0, 0);
         // SAFETY: counts are writable; subsequent buffers have those lengths.
@@ -93,7 +81,6 @@ fn active_paths() -> Option<Vec<DISPLAYCONFIG_PATH_INFO>> {
                 return None;
             }
             let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
-            // QueryDisplayConfig requires a non-null mode array even when empty.
             let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); (mode_count as usize).max(1)];
             let result = QueryDisplayConfig(
                 QDC_ONLY_ACTIVE_PATHS,
@@ -138,8 +125,6 @@ fn sdr_white_level(device_name: &[u16; 32], adapter: LUID) -> Option<u32> {
         {
             continue;
         }
-        // A cloned source may drive several physical targets with different
-        // white levels. HMONITOR/GDI name alone cannot safely choose between them.
         if matched.is_some() {
             return None;
         }
@@ -155,7 +140,6 @@ fn sdr_white_level(device_name: &[u16; 32], adapter: LUID) -> Option<u32> {
         },
         ..Default::default()
     };
-    // The request uses the target ID, not the GDI source ID queried above.
     (unsafe { DisplayConfigGetDeviceInfo(&mut white.header) } == ERROR_SUCCESS.0 as i32)
         .then_some(white.SDRWhiteLevel)
 }
@@ -166,8 +150,6 @@ fn wide_name(value: &[u16]) -> &[u16] {
 
 fn normalized_range(peak_nits: f32, sdr_white_level: u32) -> Option<(f32, f32)> {
     let headroom = peak_nits / 203.;
-    // DISPLAYCONFIG expresses SDR white in thousandths of an 80-nit unit.
-    // This is UI scale only; HDR image pixels still use 203 / 80 for scRGB.
     let ui_white = sdr_white_level as f32 / 1000.;
     (headroom.is_finite() && headroom > 0. && ui_white > 0.).then_some((headroom.max(1.), ui_white))
 }

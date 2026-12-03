@@ -1,19 +1,12 @@
-//! User-facing path spelling. Windows `fs::canonicalize` returns verbatim
-//! paths (`\\?\C:\…`, `\\?\UNC\server\…`); show and store the ordinary form
-//! whenever it names the same file.
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
-/// `fs::canonicalize` without Windows verbatim prefixes when they are not needed.
 pub(crate) fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::fs::canonicalize(path).map(simplified)
 }
 
-/// Removes a Windows verbatim prefix when the ordinary path means the same.
-/// Paths that need the prefix (reserved device names, trailing dots or
-/// spaces, `.`/`..` components, volume GUIDs) are returned unchanged.
 #[cfg(windows)]
 pub(crate) fn simplified(path: PathBuf) -> PathBuf {
     use std::{
@@ -29,7 +22,6 @@ pub(crate) fn simplified(path: PathBuf) -> PathBuf {
         return path;
     };
     let normal = if let Some(unc) = rest.strip_prefix(&UNC) {
-        // `\\?\UNC\server\share\…` → `\\server\share\…`
         let mut parts = unc.splitn(3, |&u| u == SLASH);
         let (Some(server), Some(share)) = (parts.next(), parts.next()) else {
             return path;
@@ -42,7 +34,6 @@ pub(crate) fn simplified(path: PathBuf) -> PathBuf {
         && *colon == b':' as u16
         && u8::try_from(*drive).is_ok_and(|d| d.is_ascii_alphabetic())
     {
-        // `\\?\C:\…` → `C:\…`. A bare `\\?\C:` would become drive-relative.
         if !plain_components(Some(tail)) {
             return path;
         }
@@ -58,14 +49,12 @@ pub(crate) fn simplified(path: PathBuf) -> PathBuf {
     path
 }
 
-/// True when every component keeps its meaning without the verbatim prefix.
 #[cfg(windows)]
 fn plain_components(tail: Option<&[u16]>) -> bool {
     let Some(tail) = tail else {
         return true;
     };
     let mut components: Vec<&[u16]> = tail.split(|&u| u == b'\\' as u16).collect();
-    // A single trailing separator is harmless; empty inner components are not.
     if components.last().is_some_and(|c| c.is_empty()) {
         components.pop();
     }
@@ -77,14 +66,12 @@ fn plain_component(name: &[u16]) -> bool {
     let Some(&last) = name.last() else {
         return false;
     };
-    // Win32 path parsing strips trailing dots and spaces and rewrites `/`.
     if last == b'.' as u16 || last == b' ' as u16 || name.contains(&(b'/' as u16)) {
         return false;
     }
     !reserved_device(name)
 }
 
-/// DOS device names stay reserved with any extension: `CON`, `nul.txt`, `COM1 .png`.
 #[cfg(windows)]
 fn reserved_device(name: &[u16]) -> bool {
     let stem = name.split(|&u| u == b'.' as u16).next().unwrap_or(name);
@@ -142,7 +129,6 @@ mod tests {
         ] {
             check(path, path);
         }
-        // Names that only resemble device names are ordinary.
         check(
             r"\\?\C:\CONSOLE\COM10\LPT\aux1",
             r"C:\CONSOLE\COM10\LPT\aux1",

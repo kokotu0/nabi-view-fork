@@ -1,4 +1,3 @@
-//! Runtime display requests, separate from the user's saved preferences.
 
 #[derive(Default)]
 pub(crate) struct DisplayState {
@@ -25,14 +24,10 @@ impl DisplayState {
             return false;
         }
         self.windowed = windowed;
-        // A native transition may already have released the orientation lock.
-        // Invalidate even if both transitions happen between two UI frames.
         self.sent_orientation = None;
         true
     }
 
-    /// Returns only changed requests. Call the host after releasing the lock.
-    /// A sent request does not imply that the OS accepted it.
     pub fn requests(&mut self, preferred: &str, immersive: bool) -> (Option<i32>, Option<bool>) {
         let orientation = self.windowed.and_then(|windowed| {
             let mode = match (windowed, preferred) {
@@ -63,7 +58,6 @@ mod tests {
 
         state.set_windowed(Some(true));
         assert_eq!(state.requests("portrait", false), (Some(0), None));
-        // Changing the preference while windowed must not lock the window.
         assert_eq!(state.requests("landscape", true), (None, Some(true)));
         state.set_windowed(Some(false));
         assert_eq!(state.requests("landscape", true), (Some(2), None));

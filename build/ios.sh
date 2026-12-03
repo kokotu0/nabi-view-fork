@@ -64,7 +64,6 @@ fi
 rustup target list --installed | grep -Fx "$target" >/dev/null || fail "Install the Rust target first: rustup target add $target"
 command -v python3 >/dev/null || fail 'Python 3 is required.'
 if [ "$mode" = run ]; then
-    # Match device types, including simulators the user has renamed. Never create a simulator.
     selection=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 family, requested = sys.argv[1:]
@@ -97,7 +96,6 @@ export SDKROOT
 target_dir=${CARGO_TARGET_DIR:-"$project_dir/target"}
 case "$target_dir" in /*) ;; *) target_dir="$project_dir/$target_dir" ;; esac
 if [ "$debug" = yes ]; then
-    # Keep a portable dSYM rather than relying on Cargo's intermediate objects.
     CARGO_PROFILE_MOBILE_DEBUG_SPLIT_DEBUGINFO=packed \
         cargo build --locked --profile "$profile" --bin nabi-view --target "$target"
 else

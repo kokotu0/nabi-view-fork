@@ -77,7 +77,6 @@ fn checks_survive_a_full_cycle_and_shift_selects_and_shrinks_an_inclusive_range(
     settle_checks(&mut window);
     assert_eq!(checked_sample_pages(&window), [1]);
     assert_eq!(focused_thumbnail_pages(&window), [1]);
-    // Range selection stops at the boundary instead of wrapping to the last page.
     shift_navigation(&mut window, Key::ArrowLeft);
     settle_checks(&mut window);
     assert_eq!(checked_sample_pages(&window), [1]);
@@ -97,8 +96,6 @@ fn shift_unchecks_a_range_and_restores_previous_checks_when_reversing() {
     shift_navigation(&mut window, Key::ArrowRight);
     assert_eq!(focused_thumbnail_pages(&window), [5]);
 
-    // An ordinary move ends the previous range. The checked starting page
-    // makes this new range remove checks, including its destination.
     window.draw(Some(Key::ArrowLeft));
     shift_navigation(&mut window, Key::ArrowLeft);
     settle_checks(&mut window);
@@ -113,7 +110,6 @@ fn shift_unchecks_a_range_and_restores_previous_checks_when_reversing() {
     shift_navigation(&mut window, Key::ArrowRight);
     settle_checks(&mut window);
     assert_eq!(checked_sample_pages(&window), [1, 2, 3, 5]);
-    // Crossing the anchor keeps the initial uncheck intent.
     shift_navigation(&mut window, Key::ArrowRight);
     settle_checks(&mut window);
     assert_eq!(focused_thumbnail_pages(&window), [5]);
@@ -179,7 +175,6 @@ fn remapped_selection_commands_keep_the_range_without_a_shift_modifier() {
 #[test]
 fn spread_checks_complete_a_partial_selection_and_keep_key_actions_in_rtl() {
     let mut window = TestWindow::sample();
-    // These portrait fixtures must fit the half-width slots for this two-page test.
     window.screen_size.x = 1280.;
     window.reveal_controls();
     window.wait_for("(1/5)");
@@ -236,7 +231,6 @@ fn random_mode_requires_confirmation_to_clear_checks_and_blocks_new_checks() {
     window.reveal_controls();
     window.wait_for("(1/5)");
     window.time += 0.25;
-    // Keep the thumbnail badges observable while clicking the centered dialog.
     window.draw(Some(Key::H));
     window.draw(Some(Key::Space));
     window.click(window.titlebar_icon("random").rect.center());
@@ -293,7 +287,6 @@ fn confirmation_reflows_without_clipping_the_question_or_actions() {
     window.draw(Some(Key::Space));
     window.click(window.titlebar_icon("random").rect.center());
     window.wait_for(tr("clear-checks-and-enable-random-order-confirm"));
-    // The same question reflows while open, including its full action labels.
     let desktop = window.screen_size;
     for (width, stacked) in [(desktop.x, false), (250., true)] {
         window.screen_size.x = width;

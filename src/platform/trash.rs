@@ -1,4 +1,3 @@
-//! OS trash operations. Call from a worker, never from the UI thread.
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -30,7 +29,6 @@ pub fn move_to_trash(paths: Vec<PathBuf>) -> TrashBatchResult {
             continue;
         }
         let operation = (|| {
-            // Do not follow symlinks or accept directories through this image command.
             let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
             if !metadata.is_file() {
                 return Err("Only regular image files can be moved to the trash.".into());
@@ -62,7 +60,6 @@ pub fn restore_batch(entries: Vec<TrashEntry>) -> RestoreBatchResult {
             }
         }
     }
-    // Keep the original deletion order so another attempt still reverses it.
     result.remaining.reverse();
     result
 }
@@ -114,7 +111,6 @@ mod platform {
     }
 
     fn shell_path(path: &Path) -> PathBuf {
-        // Shell parsing names cannot use std::fs::canonicalize's verbatim prefix.
         let units: Vec<_> = path
             .as_os_str()
             .encode_wide()
@@ -311,8 +307,6 @@ mod platform {
             flags: u32,
             item: Ref<'_, IShellItem>,
         ) -> windows::core::Result<()> {
-            // The shell may fall back to permanent deletion when the volume or
-            // execution environment cannot recycle. Never authorize that fallback.
             if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
                 self.outcome.lock().unwrap().error = Some(
                     "The Windows Recycle Bin is unavailable for this file; the original was kept."
@@ -320,7 +314,6 @@ mod platform {
                 );
                 return Err(Error::from_hresult(E_ABORT));
             }
-            // A listed image may have become a directory since it was checked.
             unsafe {
                 let item = item.as_ref().ok_or_else(|| Error::from_hresult(E_ABORT))?;
                 let name = item.GetDisplayName(SIGDN_FILESYSPATH)?;
@@ -354,8 +347,6 @@ mod platform {
                         }
                     }
                 } else {
-                    // NULL can mean permanent deletion. Never call this success
-                    // without independently locating the exact new recycle item.
                     outcome.lookup_required = true;
                 }
             } else if outcome.error.is_none() {
@@ -429,7 +420,6 @@ mod platform {
             Ok(())
         })();
         let mut result = outcome.lock().unwrap();
-        // A completed item is authoritative even if the aggregate operation aborted.
         if let Some(token) = result.token.take() {
             return Ok(token);
         }
@@ -476,7 +466,6 @@ mod platform {
             );
             unsafe {
                 let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-                // No NOCONFIRMATION: collision must never be answered "Yes to all".
                 operation.SetOperationFlags(
                     FOF_SILENT | FOF_NOERRORUI | FOFX_EARLYFAILURE | FOF_RENAMEONCOLLISION,
                 )?;
@@ -495,8 +484,6 @@ mod platform {
         })();
         let mut result = outcome.lock().unwrap();
         if let Some(path) = result.restored_path.take() {
-            // RENAMEONCOLLISION guarantees no overwrite even if a file appears
-            // after PreMoveItem. Report the actual restored path in that race.
             return Ok(path);
         }
         Err(result
@@ -554,7 +541,6 @@ mod tests {
         assert_eq!(restored.remaining.len(), 1);
         assert_eq!(std::fs::read(&first).unwrap(), b"new file must survive");
         assert_eq!(std::fs::read(&second).unwrap(), b"second fixture");
-        // Remove only the collision fixture created above, then retry its saved token.
         std::fs::remove_file(&first).unwrap();
         let retry = restore_batch(restored.remaining);
         assert!(retry.failed.is_empty(), "{:?}", retry.failed);
@@ -613,8 +599,6 @@ mod platform {
             let first = candidates.next()?;
             candidates.next().is_none().then_some(first)
         });
-        // Never resolve missing identities later by path: a different file may
-        // subsequently be trashed from the same path.
         Ok(Token {
             original: path.to_owned(),
             item,
@@ -661,12 +645,7 @@ mod platform {
                 "The trash path now refers to a different file; nothing was restored.".into(),
             );
         }
-        // Unlike a check followed by rename(), link creation fails atomically if
-        // another process creates the destination in between. Trashed regular
-        // files are on the same volume; unsupported filesystems fail safely.
         std::fs::hard_link(&source, &token.original).map_err(|e| e.to_string())?;
-        // The original now owns the same data and metadata. Retaining a trash
-        // copy after cleanup failure is safer than undoing the successful link.
         if std::fs::remove_file(&source).is_ok() {
             let _ = std::fs::remove_file(info);
         }
@@ -756,9 +735,6 @@ mod platform {
     pub use super::parking::{Token, restore};
 }
 
-/// Phones view private copies of picked documents. Removing an image parks
-/// its copy beside the import batch, outside the listed folder, so it leaves
-/// the list and can be restored. The batch removes parked copies when dropped.
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 mod parking {
     use super::*;
@@ -773,9 +749,6 @@ mod parking {
             .parent()
             .and_then(crate::core::documents::removed_directory)
             .ok_or_else(invalid)?;
-        // Finish a pending private copy before moving it. Otherwise an older
-        // loader could publish at `path` after parking and resurrect the row.
-        // This function runs on the file worker; the viewer keeps responding.
         #[cfg(any(target_os = "ios", target_os = "android", test))]
         crate::core::documents::materialize(path, &|| true)?;
         std::fs::create_dir_all(&holding).map_err(|e| e.to_string())?;

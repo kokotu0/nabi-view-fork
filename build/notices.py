@@ -42,7 +42,7 @@ def notices(pkg, root):
         if file.is_symlink() or not file.is_file():
             continue
         if pkg["name"] == "libsqlite3-sys" and rel.parts[0] == "sqlcipher":
-            continue  # This project's bundled SQLite build does not enable SQLCipher.
+            continue
         if (LICENSE_NAME.match(file.name) or
             any(part.lower() in ("licenses", "license", "licences") for part in rel.parts[:-1]) or
             str(rel) == explicit):
@@ -113,7 +113,6 @@ def catalog(packages):
         files = notices(pkg, root)
         sources = [(p.relative_to(root).as_posix(), read_text(p)) for p in files]
         sources.extend(bundled_assets(pkg, root))
-        # These permissively licensed routines have their own source-level notices.
         conversion_notice = {"image": "src/codecs/jpeg/transform.rs",
                              "color_quant": "src/lib.rs"}.get(pkg["name"])
         if conversion_notice:
@@ -206,7 +205,6 @@ def direct_dependencies(metadata):
         entries.append({"name": pkg["name"], "version": pkg["version"],
                         "license": pkg["license"] or pkg["license_file"],
                         "url": pkg["repository"] or pkg["homepage"] or ""})
-    # Android Java dependencies and copied packaging helpers are outside Cargo's graph.
     entries.extend([
         {"name": "AndroidX Core", "version": "1.8.0", "license": "Apache-2.0",
          "url": "https://developer.android.com/jetpack/androidx/releases/core"},

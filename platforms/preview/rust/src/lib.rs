@@ -1,4 +1,3 @@
-//! C ABI for OS preview extensions. No app process, settings, or cache is needed.
 use std::{
     ffi::{CStr, c_char},
     path::Path,

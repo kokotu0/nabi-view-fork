@@ -1,4 +1,3 @@
-//! Original-resolution, one-file-at-a-time image export. Display caches are never inputs.
 mod encode;
 mod source;
 use super::{MAX_EDGE, MAX_PIXELS};
@@ -193,7 +192,6 @@ mod tests {
                 [Duration::from_millis(10), Duration::from_millis(20)],
                 "{format:?}"
             );
-            // Convert back to a different animated format using the actual encoded stream.
             let mut next = tempfile::tempfile().unwrap();
             write(out.path(), &mut next, opts(Format::Gif), &|| true, |_| {}).unwrap();
         }
@@ -258,7 +256,6 @@ mod tests {
 
     #[test]
     fn jpeg_xl_animation_keeps_distinct_pixels_and_frame_delays() {
-        // Two one-pixel lossless frames, generated from green/red GIF frames with cjxl.
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("two.jxl");
         std::fs::write(

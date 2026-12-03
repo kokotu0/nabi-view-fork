@@ -6,7 +6,6 @@ impl Viewer {
         false
     }
 
-    /// Includes both submitted work and a page whose request has not been queued yet.
     pub(super) fn current_images_pending(&self) -> bool {
         if self.tickets.iter().any(Option::is_some) {
             return true;
@@ -43,7 +42,6 @@ impl Viewer {
             .as_ref()
             .is_some_and(|(_, path, _)| self.files[a..=b].contains(path))
         {
-            // A current-page request must never wait behind low-priority work.
             self.cancel_prefetch();
         }
         let mate = if a == b {
@@ -73,8 +71,6 @@ impl Viewer {
                 pic.last_used = self.frame;
                 if pic.requested >= limit
                     || pic.original.iter().copied().max().unwrap_or(0) <= pic.requested
-                    // Detail crops improve a manual/actual-size view without
-                    // decoding a second full raster beside the crop worker.
                     || (pic.animation.is_none() && (self.zoom_override.is_some()
                         || self.settings.view_mode == "actual" || self.zoom > 1.1))
                 {
@@ -131,7 +127,6 @@ impl Viewer {
             self.thumbs.clear();
             self.library.clear_thumbnails();
         } else if self.cache_budget() < previous {
-            // Drop pending/ready speculative pixels before collecting results.
             self.cancel_prefetch();
             self.media.clear_thumbnail();
             self.thumb_ticket = None;
@@ -178,7 +173,6 @@ impl Viewer {
             .saturating_add(hdr_bytes)
     }
 
-    /// Speculative display work around the current pages, most urgent first.
     pub(super) fn prefetch_targets(&self) -> Vec<prewarm::Target> {
         if self.files.is_empty() {
             return Vec::new();
@@ -194,8 +188,6 @@ impl Viewer {
         })
     }
 
-    /// Pages whose decoded images stay in memory: the current pages, then
-    /// the memory part of the working set in priority order.
     pub(super) fn nearby_cache_paths(&self) -> Vec<PathBuf> {
         if self.files.is_empty() {
             return Vec::new();
@@ -213,7 +205,6 @@ impl Viewer {
             .collect()
     }
 
-    /// Mobile range thumbnails are still being prepared.
     fn range_thumbnails_pending(&self) -> bool {
         (self.thumb_ticket.is_some() && self.thumb_urgency == media::Urgency::RangeThumbnail)
             || self.warm_thumbnail_candidate().is_some()
@@ -248,8 +239,6 @@ impl Viewer {
         self.trim_cache_with_library(extra_bytes, true);
     }
 
-    /// Visible library rows follow current images and precede adjacent images.
-    /// The caller has already reclaimed its offscreen list thumbnails.
     pub(super) fn trim_cache_for_library(&mut self, extra_bytes: usize) {
         self.trim_cache_with_library(extra_bytes, false);
     }
@@ -268,15 +257,12 @@ impl Viewer {
         let visible = self.focus_span();
         let pinned = [self.files.get(visible.0), self.files.get(visible.1)];
         if budget == 0 {
-            // Pressure can evict thousands of entries at once. Retained drawing
-            // handles keep the transition image alive independently of pictures.
             self.pictures.retain(|path, _| pinned.contains(&Some(path)));
             self.thumbs.clear();
             return;
         }
         let excess = bytes.saturating_add(extra_bytes).saturating_sub(budget);
         if excess > 0 && trim_library {
-            // Reusable list previews yield to the currently displayed images.
             self.library.trim_thumbnails(excess);
             bytes = self.cache_bytes();
         }
@@ -339,7 +325,6 @@ impl Viewer {
                 }
             }
         }
-        // Do not cycle existing thumbnails merely to reserve another thumbnail.
         if extra_bytes == 0 && bytes > budget {
             self.thumbs.clear();
         }
@@ -375,9 +360,6 @@ impl Viewer {
             return;
         }
         let interacting = self.touch_gesture.active() || self.mobile_swipe.is_some();
-        // An interaction or a current page in flight only stops new work.
-        // The decoder pauses wider speculative work by itself, and the next
-        // page keeps decoding through a swipe.
         if interacting && self.prefetch_urgency > media::Urgency::Lead {
             self.cancel_prefetch();
         }
@@ -388,8 +370,6 @@ impl Viewer {
         {
             return;
         }
-        // Avoid rebuilding the (potentially 1,000-page) working set on every
-        // frame while foreground work or an interaction prevents prefetching.
         let targets = self.prefetch_targets();
         let wanted: HashSet<_> = targets
             .iter()
@@ -403,8 +383,6 @@ impl Viewer {
             self.cancel_prefetch();
         }
         self.disk_warmed.retain(|path| wanted.contains(path));
-        // Keep the working set centered on the requested pages in the current
-        // randomized order. Mobile stops at the edges; desktop may wrap.
         let nearby = self.nearby_cache_paths();
         let desired: HashSet<_> = nearby.iter().collect();
         self.pictures.retain(|path, _| desired.contains(path));
@@ -427,8 +405,6 @@ impl Viewer {
         let Some(target) = next else {
             return;
         };
-        // The next page runs beside range thumbnails; anything further
-        // waits until the thumbnails around the current page are ready.
         if target.urgency > media::Urgency::RangeThumbnail && range_thumbnails {
             return;
         }
@@ -511,7 +487,6 @@ impl Viewer {
         }
     }
 
-    /// A prefetched result is still useful at this position and size.
     fn prefetched_wanted(&self, path: &PathBuf, requested: u32) -> bool {
         self.memory_policy.background_allowed()
             && !self.pictures.contains_key(path)
@@ -519,9 +494,6 @@ impl Viewer {
             && self.nearby_cache_paths().contains(path)
     }
 
-    /// Prefetched textures never upload during a swipe or gesture, and at most
-    /// one large (over 4 MP) uploads per frame. The current page is exempt: it
-    /// arrives as `MediaEvent::Image`. Held frames wait in a short queue.
     pub(super) fn offer_prefetched(
         &mut self,
         ctx: &egui::Context,
@@ -534,7 +506,6 @@ impl Viewer {
         let interacting = self.touch_gesture.active() || self.mobile_swipe.is_some();
         if interacting || (large && self.large_uploads > 0) {
             if self.held_prefetch.len() >= HELD_PREFETCH {
-                // The oldest is furthest behind; its disk cache entry remains.
                 self.held_prefetch.pop_front();
             }
             self.held_prefetch.push_back((id, path, frame, requested));
@@ -576,7 +547,6 @@ impl Viewer {
         );
     }
 
-    /// Uploads held prefetch results once the policy allows, oldest first.
     pub(super) fn release_held_prefetch(&mut self, ctx: &egui::Context) {
         while !self.touch_gesture.active() && self.mobile_swipe.is_none() {
             let Some((id, path, frame, requested)) = self.held_prefetch.pop_front() else {
@@ -604,8 +574,6 @@ impl Viewer {
             | MediaEvent::Thumbnail { path, .. }
             | MediaEvent::Prefetched { path, .. } = &event
             {
-                // Reading an original can reveal a size PhotoKit did not list.
-                // This lookup is memory-only, including when decoding failed.
                 if let Some(bytes) = crate::core::documents::deferred_size(path)
                     && let Some(stamp) = self.sorting.stamps.get_mut(path)
                     && stamp.bytes != bytes
@@ -711,8 +679,6 @@ impl Viewer {
                             if self.cache_bytes().saturating_add(bytes) > self.cache_budget() {
                                 continue;
                             }
-                            // Keep every visible thumbnail even on very wide displays.
-                            // The shared byte budget still bounds memory use.
                             let visible = &self.thumbnail_viewport.visible;
                             if self.thumbs.len() >= 120.max(visible.len() * 2) {
                                 let keep = visible.start.saturating_sub(15).min(self.files.len())
@@ -747,8 +713,6 @@ impl Viewer {
                     match result {
                         Ok(frame) => self.offer_prefetched(ctx, id, path, frame, requested),
                         Err(_) => {
-                            // Retry through the visible path only; a corrupt
-                            // neighbor must not create an endless background loop.
                             self.prefetch_blocked.insert(path);
                         }
                     }
@@ -812,8 +776,6 @@ mod tests {
 
         app.focus(1);
         assert_eq!(app.tickets[0].as_ref().map(|t| &t.1), Some(&app.files[1]));
-        // A one-page step keeps the strip thumbnail; the old prefetch of the
-        // new current page yields to the visible decoder.
         assert_eq!(app.thumb_ticket, Some((old_thumb, app.files[0].clone())));
         assert!(app.prefetch_ticket.is_none());
         assert!(app.current_images_pending());
@@ -830,8 +792,6 @@ mod tests {
             );
             app.queue_prefetch();
         };
-        // Do not collect the decoder: the current page deliberately remains
-        // pending, so nothing new starts and the kept request is not restarted.
         for _ in 0..4 {
             draw(&mut app);
             assert_eq!(app.thumb_ticket.as_ref().map(|t| t.0), Some(old_thumb));
@@ -865,15 +825,11 @@ mod tests {
             app.thumb_ticket.is_some(),
             "ready pages must not starve thumbnails"
         );
-        // The next page is requested beside the strip; the shared decoder
-        // still runs the on-screen thumbnail first.
         assert_eq!(
             app.prefetch_ticket.as_ref().map(|t| &t.1),
             Some(&app.files[2])
         );
         assert_eq!(app.prefetch_urgency, media::Urgency::Lead);
-        // A known failed page has no foreground work. Superseded decoding must
-        // not keep its old ticket and hold the background gate closed.
         app.focus(0);
         assert!(app.tickets[0].is_some());
         app.failures

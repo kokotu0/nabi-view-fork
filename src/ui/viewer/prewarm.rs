@@ -1,13 +1,8 @@
-//! Direction-aware working sets. Mobile keeps a small decoded set in memory
-//! and prepares the rest of ±10 pages on disk only; saved desktop cache
-//! settings (image count, wrapping) remain unchanged.
 use crate::core::media::Urgency;
 
 const NEIGHBORS: usize = 10;
 const FIRST_THUMBNAILS: usize = 20;
-/// Pages ahead counted as near-term display work after the lead.
 const AHEAD: usize = 5;
-/// Mobile memory keeps at most this many decoded pages ahead and behind.
 const MEMORY_AHEAD: usize = 5;
 const MEMORY_BEHIND: usize = 2;
 
@@ -15,11 +10,9 @@ const MEMORY_BEHIND: usize = 2;
 pub(super) struct Target {
     pub index: usize,
     pub urgency: Urgency,
-    /// Decode into the disk cache without keeping a texture.
     pub disk_only: bool,
 }
 
-/// Where the current view sits and how far its working set may reach.
 #[derive(Clone, Copy)]
 pub(super) struct Position {
     pub len: usize,
@@ -27,13 +20,10 @@ pub(super) struct Position {
     pub last: usize,
     pub backward: bool,
     pub mobile: bool,
-    /// Decoded pages kept in memory, current pages included.
     pub limit: usize,
 }
 
 impl Position {
-    /// `distance` pages past the visible span, ahead in the reading direction
-    /// or behind it. Desktop wraps; mobile stops at the ends.
     fn step(&self, distance: usize, ahead: bool) -> Option<usize> {
         let forward = ahead != self.backward;
         if self.mobile {
@@ -53,15 +43,12 @@ impl Position {
     }
 }
 
-/// Speculative display work in priority order: the next page or spread, the
-/// one behind, the next few ahead, then the rest alternating by distance.
 pub(super) fn display_targets(at: Position) -> Vec<Target> {
     if at.len == 0 || at.first > at.last || at.last >= at.len {
         return Vec::new();
     }
     let lead = at.last - at.first + 1;
     let reach = if at.mobile { NEIGHBORS } else { at.len };
-    // Lazy: a desktop folder may hold many thousands of pages.
     let order = (1..=lead)
         .map(|d| (d, true, Urgency::Lead))
         .chain((1..=lead).map(|d| (d, false, Urgency::Opposite)))
@@ -88,7 +75,6 @@ pub(super) fn display_targets(at: Position) -> Vec<Target> {
         };
         let in_memory = (!at.mobile || near) && memory < at.limit;
         if !in_memory && !at.mobile {
-            // Desktop keeps its configured image count and nothing on disk only.
             break;
         }
         memory += usize::from(in_memory);
@@ -101,7 +87,6 @@ pub(super) fn display_targets(at: Position) -> Vec<Target> {
     targets
 }
 
-/// Mobile thumbnails around the focus, nearest first and ahead before behind.
 pub(super) fn thumbnails(len: usize, focus: usize, backward: bool) -> Vec<usize> {
     if len == 0 || focus >= len {
         return Vec::new();
@@ -164,7 +149,6 @@ mod tests {
         assert_eq!(forward[2].urgency, Urgency::Ahead);
         let backward = display_targets(at(1000, 100, 100, true, true));
         assert_eq!(&indices(&backward)[..3], [99, 101, 98]);
-        // A spread leads with the whole next spread.
         let spread = display_targets(at(1000, 100, 101, false, true));
         assert_eq!(&indices(&spread)[..4], [102, 103, 99, 98]);
         assert_eq!(spread[1].urgency, Urgency::Lead);
@@ -181,11 +165,9 @@ mod tests {
             .collect();
         assert_eq!(memory, [101, 99, 102, 103, 104, 105, 98]);
         assert!(targets.iter().all(|t| t.index.abs_diff(100) <= 10));
-        // Edges clip instead of wrapping.
         let end = display_targets(at(1000, 999, 999, false, true));
         assert_eq!(end.len(), 10);
         assert!(end.iter().all(|t| t.index < 999));
-        // A one-image memory setting leaves only disk work.
         let tight = display_targets(Position {
             limit: 1,
             ..at(1000, 100, 100, false, true)

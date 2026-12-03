@@ -1,4 +1,3 @@
-//! Display-only transparency backdrop; source pixels and alpha stay untouched.
 use eframe::egui::{self, Color32, Rect};
 
 fn texture(ctx: &egui::Context) -> egui::TextureHandle {
@@ -26,7 +25,6 @@ pub fn paint(painter: &egui::Painter, image: Rect, cell: f32) {
         ((visible.min - image.min) / (cell * 2.)).to_pos2(),
         ((visible.max - image.min) / (cell * 2.)).to_pos2(),
     );
-    // A single repeated quad keeps work constant even at very large zoom levels.
     painter.image(texture(painter.ctx()).id(), visible, uv, Color32::WHITE);
 }
 

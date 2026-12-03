@@ -4,7 +4,7 @@ use crate::{
         commands::default_shortcut_rows,
         settings::{KeyboardShortcut, Settings},
     },
-    i18n::Language,
+    i18n::{Language, tr},
 };
 
 fn sample() -> TestWindow {
@@ -55,14 +55,14 @@ fn type_in(window: &mut TestWindow, id: &str, text: &str) {
     window.draw_events(vec![Event::Text(text.into())], egui::Modifiers::NONE);
 }
 fn preview(window: &mut TestWindow) {
-    window.click(window.label_position("Apply"));
+    window.click(window.label_position(tr("rename-preview")));
     ready(window);
 }
 
 #[test]
 fn rename_tabs_accumulate_changes_and_commit_the_shared_preview() {
     let mut window = sample();
-    window.draw(Some(Key::Space)); // A check must not limit normalization to this file.
+    window.draw(Some(Key::Space));
     window.draw(Some(Key::ArrowRight));
     window.wait_for("(2/5)");
     let source = window._images.as_ref().unwrap().path().to_owned();
@@ -93,14 +93,14 @@ fn rename_tabs_accumulate_changes_and_commit_the_shared_preview() {
     preview(&mut window);
     window.wait_for(&format!("{folder_name}_0001.png"));
     assert!(before.iter().all(|(name, _)| source.join(name).exists()));
-    window.click(window.label_position("Replace"));
+    window.click(window.label_position(tr("rename-replace-tab")));
     type_in(&mut window, "rename-from", &folder_name);
     type_in(&mut window, "rename-to", "Album");
     preview(&mut window);
     window.wait_for("Album_0005.png");
     window.click(window.label_position("Use folder name"));
     window.wait_for("Album_0005.png");
-    window.click(window.label_position("Replace"));
+    window.click(window.label_position(tr("rename-replace-tab")));
     window.wait_for("Album_0005.png");
     window.label_position("Album");
     type_in(&mut window, "rename-from", "Album");
@@ -108,19 +108,20 @@ fn rename_tabs_accumulate_changes_and_commit_the_shared_preview() {
     preview(&mut window);
     window.wait_for("Final_0005.png");
     assert!(before.iter().all(|(name, _)| source.join(name).exists()));
-    // Viewer shortcuts must not operate while editing names.
     window.draw(Some(Key::Delete));
     window.draw(Some(Key::ArrowRight));
     assert!(before.iter().all(|(name, _)| source.join(name).exists()));
     window.click(window.label_position("Use folder name"));
     window.wait_for("Final_0005.png");
-    window.click(window.label_position("Apply changes"));
+    window.click(window.label_position(tr("rename-commit")));
     window.wait_for("File names changed.");
     window.wait_for("Preview (5/5)");
     window.assert_contiguous_rows(&[Color32::from_rgb(35, 94, 62)], 5);
     window.click(window.label_position("Close"));
     window.reveal_controls();
     window.wait_for("Final_0002.png");
+    press_undo(&mut window);
+    window.wait_for("There are no images to restore.");
     for (index, (name, bytes)) in before.iter().enumerate() {
         assert!(!source.join(name).exists());
         assert_eq!(
@@ -138,7 +139,6 @@ fn rename_tabs_accumulate_changes_and_commit_the_shared_preview() {
         bookmark.image.unwrap().file_name().unwrap(),
         "Final_0004.png"
     );
-    // The old checked file remains the checked target after renaming.
     window.draw(Some(Key::M));
     window.wait_for("Images to move: 1");
     window.draw(Some(Key::Escape));
@@ -152,7 +152,6 @@ fn korean_folder_preview_can_be_edited_even_when_an_intermediate_name_is_occupie
     std::fs::create_dir(&folder).unwrap();
     let source = folder.join("original.png");
     std::fs::copy(sample_path().unwrap(), &source).unwrap();
-    // A directory can occupy an intermediate filename without being in the image list.
     std::fs::create_dir(folder.join("임시사진_0001.png")).unwrap();
     let mut shortcuts = default_shortcut_rows();
     shortcuts.push(KeyboardShortcut {
@@ -174,14 +173,14 @@ fn korean_folder_preview_can_be_edited_even_when_an_intermediate_name_is_occupie
     preview(&mut window);
     window.wait_for("A name conflicts with another file");
     window.label_position("임시사진_0001.png");
-    window.click(window.label_position("Replace"));
+    window.click(window.label_position(tr("rename-replace-tab")));
     type_in(&mut window, "rename-from", "임시");
     type_in(&mut window, "rename-to", "확정");
     preview(&mut window);
     window.label_position("확정사진_0001.png");
     window.label_position("Preview (0/1)");
     assert!(source.exists());
-    window.click(window.label_position("Apply changes"));
+    window.click(window.label_position(tr("rename-commit")));
     window.wait_for("Preview (1/1)");
     assert!(folder.join("확정사진_0001.png").is_file());
     assert!(!source.exists());
@@ -194,7 +193,7 @@ fn reset_clears_the_shared_preview_and_preserves_tab_inputs() {
     let folder_name = source.file_name().unwrap().to_string_lossy();
     window.draw(Some(Key::N));
     ready(&mut window);
-    let row_y = window.label_position("Number of digits").y;
+    let row_y = window.label_position(tr("rename-digits")).y;
     let digits = window
         .paint
         .iter()
@@ -211,16 +210,17 @@ fn reset_clears_the_shared_preview_and_preserves_tab_inputs() {
     preview(&mut window);
     window.wait_for(&format!("{folder_name}_001.png"));
 
-    window.click(window.label_position("Replace"));
+    window.click(window.label_position(tr("rename-replace-tab")));
     type_in(&mut window, "rename-from", &folder_name);
     type_in(&mut window, "rename-to", "Album");
     preview(&mut window);
     window.wait_for("Album_001.png");
     window.click(window.label_position("Reset"));
     window.wait_for("01 Alpine Light.png");
+    ready(&mut window);
     window.label_position(&folder_name);
     window.label_position("Album");
-    window.click(window.label_position("Apply changes"));
+    window.click(window.label_position(tr("rename-commit")));
     window.wait_for("Use folder name");
     assert!(source.join("01 Alpine Light.png").is_file());
 
@@ -228,7 +228,7 @@ fn reset_clears_the_shared_preview_and_preserves_tab_inputs() {
     window.wait_for("01 Alpine Light.png");
     preview(&mut window);
     window.wait_for(&format!("{folder_name}_001.png"));
-    window.click(window.label_position("Replace"));
+    window.click(window.label_position(tr("rename-replace-tab")));
     preview(&mut window);
     window.wait_for("Album_001.png");
     assert!(source.join("01 Alpine Light.png").is_file());
@@ -240,7 +240,7 @@ fn conflicting_preview_blocks_commit_and_escape_discards_it() {
     let source = window._images.as_ref().unwrap().path().to_owned();
     window.draw(Some(Key::N));
     ready(&mut window);
-    window.click(window.label_position("Replace"));
+    window.click(window.label_position(tr("rename-replace-tab")));
     type_in(&mut window, "rename-from", "01 Alpine Light");
     type_in(&mut window, "rename-to", "02 Pelagic");
     preview(&mut window);
@@ -275,7 +275,11 @@ fn rename_files_controls_and_bottom_apply_fit_small_windows() {
         for _ in 0..4 {
             window.draw(None);
         }
-        for label in ["Use folder name", "Replace", "Apply changes"] {
+        for label in [
+            "Use folder name",
+            tr("rename-replace-tab"),
+            tr("rename-commit"),
+        ] {
             let p = window.label_position(label);
             assert!(
                 p.x >= 0. && p.x <= size.x && p.y >= 0. && p.y <= size.y,
@@ -295,7 +299,7 @@ fn rename_files_controls_and_bottom_apply_fit_small_windows() {
             close.x > title.x && (close.y - title.y).abs() < 12.,
             "{close:?} {title:?}"
         );
-        let buttons = ["Reset", "Apply changes"].map(|label| window.label_position(label));
+        let buttons = ["Reset", tr("rename-commit")].map(|label| window.label_position(label));
         assert!(
             buttons
                 .windows(2)
@@ -333,7 +337,7 @@ fn rename_files_controls_and_bottom_apply_fit_small_windows() {
             lefts.windows(2).all(|pair| (pair[0] - pair[1]).abs() < 1.),
             "names are not left-aligned: {lefts:?}"
         );
-        window.click(window.label_position("Replace"));
+        window.click(window.label_position(tr("rename-replace-tab")));
         for _ in 0..4 {
             window.draw(None);
         }
@@ -344,7 +348,7 @@ fn rename_files_controls_and_bottom_apply_fit_small_windows() {
                 "{rect:?} outside {size:?}"
             );
         }
-        assert!(window.label_position("Apply changes").y <= size.y);
+        assert!(window.label_position(tr("rename-commit")).y <= size.y);
         window.click(window.label_position("Use folder name"));
     }
 }
@@ -391,7 +395,7 @@ fn rename_files_edge_hover_does_not_cover_modal_buttons() {
             for _ in 0..4 {
                 window.draw(None);
             }
-            for label in ["Use folder name", "Reset", "Apply changes"] {
+            for label in ["Use folder name", "Reset", tr("rename-commit")] {
                 let position = window.label_position(label);
                 assert_eq!(
                     window.ctx.layer_id_at(position).unwrap().id,

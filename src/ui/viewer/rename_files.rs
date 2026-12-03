@@ -1,4 +1,3 @@
-//! Read-only filename preview; only the bottom Apply button mutates files.
 use super::*;
 use crate::core::file_rename::{self, CheckedPlan, Plan};
 use std::sync::Arc;
@@ -77,7 +76,6 @@ impl RenameDialog {
         self.progress = None;
         self.completed.clear();
         if let Some(result) = result {
-            // Reconcile progress with the actual final locations after any rollback.
             let renamed: HashMap<_, _> = result.renamed.iter().map(|(a, b)| (a, b)).collect();
             self.completed = self
                 .plan()
@@ -219,7 +217,6 @@ impl Viewer {
                         });
                         ui.add_space(6.);
                         if dialog.replace_tab {
-                            // Stack the inputs on narrow windows, retaining full labels.
                             let narrow = ui.available_width() < 430.;
                             if narrow {
                                 ui.add_sized(
@@ -337,7 +334,6 @@ impl Viewer {
                             .min_scrolled_height(list_height)
                             .auto_shrink([false, false])
                             .show_rows(ui, row_height, dialog.plan().entries.len(), |ui, rows| {
-                                // Filenames retain their own text direction, including RTL UI.
                                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                                     for index in rows {
                                         let entry = &dialog.plan().entries[index];

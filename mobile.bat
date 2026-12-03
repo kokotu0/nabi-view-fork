@@ -1,15 +1,11 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-rem Windows counterpart of mobile.sh. The mobile preview runs directly with
-rem cargo; Android shares build/android.sh with macOS/Linux through Git for Windows.
 call "%~dp0build\windows-env.bat"
 if errorlevel 1 exit /b %errorlevel%
 set "NABI_PAUSE="
-rem Keep a double-clicked run's help visible.
 if "%~1"=="" set "NABI_PAUSE=1"
 set "NABI_PLATFORM=%~1"
 if not defined NABI_PLATFORM set "NABI_PLATFORM=--help"
-rem Forward the remaining arguments unchanged.
 set "NABI_ARGS="
 :collect
 shift
@@ -46,7 +42,6 @@ if not defined NABI_HOST (
     goto finish
 )
 pushd "%~dp0"
-rem Same target directory as build.bat, so its compiled C dependencies are reused.
 cargo run --locked --release --bin nabi-view --target %NABI_HOST% -- --mobile-preview%NABI_ARGS%
 set "NABI_RESULT=%errorlevel%"
 popd

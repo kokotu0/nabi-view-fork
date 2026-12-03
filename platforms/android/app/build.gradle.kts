@@ -2,7 +2,6 @@ plugins { id("com.android.application") }
 
 dependencies {
     implementation("androidx.window:window-java:1.5.1")
-    // The WindowManager Java adapter exposes AndroidX Consumer in its API.
     implementation("androidx.core:core:1.8.0")
 }
 
@@ -25,7 +24,6 @@ val nabiApplicationId = providers.environmentVariable("NABI_ANDROID_APPLICATION_
 require(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+").matches(nabiApplicationId)) {
     "NABI_ANDROID_APPLICATION_ID must be a valid Android application ID"
 }
-// Passwords are read only from the environment, never Gradle command-line arguments.
 val signingValues = listOf("NABI_ANDROID_KEYSTORE", "NABI_ANDROID_KEYSTORE_PASSWORD", "NABI_ANDROID_KEY_ALIAS", "NABI_ANDROID_KEY_PASSWORD")
     .associateWith { providers.environmentVariable(it).orNull?.takeIf(String::isNotEmpty) }
 val hasSigning = signingValues.values.all { it != null }
@@ -60,13 +58,11 @@ android {
         res.srcDir("../../../target/android/res")
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    // AGP >= 8.5.1 aligns uncompressed native libraries for 16 KB devices.
     packaging { jniLibs { useLegacyPackaging = false } }
 }
 layout.buildDirectory.set(file("../../../target/android/gradle/app"))
 
 androidComponents {
-    // A development native library must never enter a release APK/AAB.
     beforeVariants(selector().withBuildType("release")) { if (nabiRustDebug) it.enable = false }
     onVariants(selector().withBuildType("debug")) {
         if (nabiRustDebug) it.packaging.jniLibs.keepDebugSymbols.add("**/libnabi_view_android.so")

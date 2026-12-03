@@ -1,5 +1,4 @@
 #!/bin/sh
-# Explicit native installation. Modern GNOME's sandbox needs a system prefix.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 prefix=${NABI_INSTALL_PREFIX:-/usr/local}
@@ -21,8 +20,6 @@ if [ -e "$bin" ] || [ -e "$entry" ]; then
 fi
 mkdir -p "$prefix/bin" "$prefix/share/thumbnailers"
 install -m 755 "$root/nabi-thumbnailer" "$bin"
-# The command stays a simple executable name; /usr/local/bin must be on the
-# desktop PATH. A host sandbox may exclude arbitrary custom/home prefixes.
 install -m 644 "$root/nabi-view.thumbnailer" "$entry"
 printf '%s\n' "$root" > "$marker"
 printf '%s\n' 'Installed native thumbnailer. Restart the file manager to reload providers.'

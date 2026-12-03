@@ -44,7 +44,6 @@ def main():
             entitlements["com.apple.application-identifier"] = app_id
             entitlements["com.apple.developer.team-identifier"] = team
             shutil.copyfile(source, extension / "Contents/embedded.provisionprofile")
-        # Generated entitlements stay beside the candidate and are removed before publishing.
         temporary = args.app.parent / (name + ".entitlements.plist")
         temporary.write_bytes(plistlib.dumps(entitlements))
         try:

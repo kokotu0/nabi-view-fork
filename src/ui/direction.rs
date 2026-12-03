@@ -1,4 +1,3 @@
-//! UI reading direction is independent of the image spread's reading direction.
 use eframe::egui::{self, Align, Layout, Rect};
 pub fn leading() -> Align {
     if crate::i18n::is_rtl() {

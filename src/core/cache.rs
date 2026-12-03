@@ -1,4 +1,3 @@
-//! A user cache limit is a ceiling, never a reservation of system memory.
 use crate::platform::system_memory::{self, Snapshot};
 use eframe::egui;
 use std::sync::{Arc, Mutex, mpsc};
@@ -11,7 +10,6 @@ const RECOVERY_SAMPLES: u8 = 5;
 
 pub struct Monitor {
     samples: Arc<Mutex<Samples>>,
-    // Dropping this sender wakes and stops the worker, including in idle windows.
     _stop: Option<mpsc::Sender<()>>,
 }
 
@@ -19,8 +17,6 @@ pub struct Monitor {
 struct Samples {
     latest: Option<Option<Snapshot>>,
     notified: bool,
-    // Only a populated viewer or work waiting for more cache space needs
-    // normal budget updates. Library thumbnails still respond to pressure.
     watch_budget: bool,
     pressure: bool,
     recovering: bool,
@@ -83,7 +79,6 @@ impl Monitor {
     }
 }
 
-/// Budget changes smaller than this can wait for the next ordinary frame.
 const REPAINT_STEP: u64 = 32 * MIB as u64;
 
 impl Samples {
@@ -91,8 +86,6 @@ impl Samples {
         let Some(shown) = shown else { return true };
         match (shown, sample) {
             (Some(shown), Some(sample)) => {
-                // Wake on entry into pressure, for each of the five recovery
-                // samples, and if an interrupted recovery needs to be reset.
                 if self.pressure {
                     self.recovering || sample.available >= recovery_threshold(sample.total)
                 } else {
@@ -144,8 +137,6 @@ impl Policy {
         self.sample_valid && !self.pressure
     }
 
-    /// Called once per OS sample, not per frame. The snapshot excludes memory
-    /// already in use, so include retained cache bytes when computing headroom.
     pub fn observe(&mut self, snapshot: Option<Snapshot>, cached: usize) {
         let Some(snapshot) = snapshot.filter(|s| s.total > 0 && s.available <= s.total) else {
             self.sample_valid = false;
@@ -156,8 +147,6 @@ impl Policy {
         self.sample_valid = true;
         let reserve = reserve(snapshot.total);
         if snapshot.available <= reserve {
-            // Keep only what the viewer needs to draw. This may be below the
-            // smallest configurable limit, without rewriting saved settings.
             self.pressure = true;
             self.sampled = true;
             self.healthy_samples = 0;
@@ -176,8 +165,6 @@ impl Policy {
             self.pressure = false;
             self.healthy_samples = 0;
         }
-        // Leave most of the remaining headroom to decoders, other windows and
-        // other applications. This is an estimate, not an allocation guarantee.
         let headroom = (snapshot.available - reserve) / 4;
         let target = (cached as u64)
             .saturating_add(headroom)
@@ -253,7 +240,7 @@ mod tests {
         for _ in 0..4 {
             policy.observe(memory(8192), 20 * MIB);
         }
-        policy.observe(memory(2000), 20 * MIB); // Above low threshold, below recovery.
+        policy.observe(memory(2000), 20 * MIB);
         policy.observe(memory(8192), 20 * MIB);
         assert!(!policy.background_allowed());
         policy.observe(None, 20 * MIB);

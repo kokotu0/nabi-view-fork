@@ -16,7 +16,6 @@ $previousFlags = $env:RUSTFLAGS
 Push-Location $project
 try {
     if ($env:CARGO_ENCODED_RUSTFLAGS) { throw 'Unset CARGO_ENCODED_RUSTFLAGS so the static CRT flag can take effect.' }
-    # Process-local tool paths; no changes to the user's saved PATH.
     $candidates = @("$env:ProgramFiles\CMake\bin", "$env:ProgramFiles\NASM", "$env:ProgramFiles\Git\usr\bin")
     $candidates += @(Get-ChildItem "$project\ai\runtime\cmake-*\bin" -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName)
     $candidates += @(Get-ChildItem "$project\ai\runtime\nasm-*" -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName)

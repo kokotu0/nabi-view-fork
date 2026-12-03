@@ -18,7 +18,6 @@ PUBLIC = (
 
 
 def validate_toolchain(manifest):
-    # Accept a pinned release, not a moving channel. Keep Python 3.9 support.
     declaration = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
     match = re.search(r'^channel\s*=\s*"(\d+\.\d+\.\d+)"\s*$', declaration, re.MULTILINE)
     if not match:
@@ -40,15 +39,10 @@ def validate_toolchain(manifest):
 
 
 def stage_sources(destination):
-    # Git's excludes prevent local credentials, agent instructions, runtime files,
-    # and private documents from entering the build sandbox. Only public roots
-    # are considered; never copy the checkout or follow its ai symlink wholesale.
     paths = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *PUBLIC],
         cwd=ROOT,
     ).decode().split("\0")
-    # A local build uses the current worktree, including deliberate deletions
-    # that have not yet been staged or committed.
     deleted = subprocess.check_output(
         ["git", "ls-files", "-z", "--deleted", "--", *PUBLIC], cwd=ROOT,
     ).decode().split("\0")
@@ -92,8 +86,6 @@ def main():
     cargo_config = source / ".cargo/config.toml"
     cargo_config.parent.mkdir()
     cargo_config.write_text(config, encoding="utf-8")
-    # Cargo itself checks the vendored checksums and proves resolution works
-    # without the host registry before handing sources to flatpak-builder.
     subprocess.run(["cargo", "metadata", "--frozen", "--format-version=1"],
                    cwd=source, stdout=subprocess.DEVNULL, check=True)
     manifest["modules"][0]["sources"][0]["path"] = str(source)

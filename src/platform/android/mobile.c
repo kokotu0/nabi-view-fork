@@ -10,17 +10,12 @@
 #include <sys/resource.h>
 
 void nabi_android_background_worker(void) {
-    // Match Process.THREAD_PRIORITY_BACKGROUND's Linux nice value without
-    // depending on a Java Activity or changing Android task-group membership.
-    // On Android/Linux PRIO_PROCESS with gettid() affects only this worker.
     const int background_priority = 10;
     const pid_t tid = gettid();
     if (tid <= 0) return;
     errno = 0;
     const int current = getpriority(PRIO_PROCESS, tid);
     if (errno != 0 || current >= background_priority) return;
-    // Lowering priority is best effort; decoding/cache writes must still work
-    // if a device's scheduling policy rejects the adjustment.
     (void)setpriority(PRIO_PROCESS, tid, background_priority);
 }
 
@@ -48,8 +43,6 @@ extern void nabi_android_media_changed(bool full_access_lost);
 extern void nabi_mobile_reserved_regions_changed(const float *bounds, size_t count);
 extern bool nabi_android_supports_image(const unsigned short *name, size_t length);
 
-// Readers may run on the UI, render and import threads simultaneously. Only
-// host replacement/teardown is exclusive; a slow import must not block insets.
 static pthread_rwlock_t host_lock = PTHREAD_RWLOCK_INITIALIZER;
 static JavaVM *vm;
 static jobject activity;
@@ -85,8 +78,6 @@ static void release(bool attached) {
     if (attached) (*vm)->DetachCurrentThread(vm);
     pthread_rwlock_unlock(&host_lock);
 }
-// Old picker workers can finish after their Activity has been destroyed. Never
-// let their callbacks mutate a new viewer's import or display state.
 static bool enter_callback(JNIEnv *env, jobject self) {
     pthread_rwlock_rdlock(&host_lock);
     if (activity && (*env)->IsSameObject(env, activity, self)) return true;
@@ -101,13 +92,10 @@ static bool clear_exception(JNIEnv *env) {
 }
 static jstring translated_text(JNIEnv *env, jobject self, jstring key) {
     if (!key || !enter_callback(env, self)) return NULL;
-    // Translation may query the system locale through JNI. It does not mutate
-    // host state, so do not hold the host gate across that nested query.
     leave_callback();
     const char *id = (*env)->GetStringUTFChars(env, key, NULL);
     jstring result = NULL;
     if (id) {
-        // Fixed upper bound; translations are short UI text, not user data.
         unsigned short text[4096];
         size_t length = nabi_mobile_text(id, text, 4096);
         if (length <= 4096) result = (*env)->NewString(env, text, (jsize)length);
@@ -117,8 +105,6 @@ static jstring translated_text(JNIEnv *env, jobject self, jstring key) {
 }
 static jboolean translated_direction(JNIEnv *env, jobject self) {
     if (!enter_callback(env, self)) return JNI_FALSE;
-    // Like nativeText, direction is an immutable catalog lookup and does not
-    // retain the Activity or require the host gate while entering Rust.
     leave_callback();
     return nabi_mobile_is_rtl() ? JNI_TRUE : JNI_FALSE;
 }
@@ -151,7 +137,6 @@ static void export_result(JNIEnv *env, jobject self, jboolean saved) {
     if (!enter_callback(env, self)) return;
     nabi_mobile_export_result(saved); leave_callback();
 }
-// Listing records metadata only; Rust opens the source later through openSource.
 static jboolean document_deferred(JNIEnv *env, jobject self, jstring name, jstring token,
         jlong bytes, jlong modified, jint kind) {
     if (!name || !token || !enter_callback(env, self)) return false;
@@ -170,7 +155,6 @@ static void media_changed(JNIEnv *env, jobject self, jboolean full_access_lost) 
     if (!enter_callback(env, self)) return;
     nabi_android_media_changed(full_access_lost == JNI_TRUE); leave_callback();
 }
-// Pure suffix check called from a thumbnail worker that already holds the host lock.
 static jboolean supports_image(JNIEnv *env, jclass cls, jstring name) {
     (void)cls;
     if (!name) return JNI_FALSE;
@@ -265,14 +249,14 @@ static void output_folder(JNIEnv *env, jobject self, jstring json) {
     if (text) (*env)->ReleaseStringChars(env,json,text);
     leave_callback();
 }
-bool nabi_pick_output_folder(const unsigned char *id, size_t len, bool prompt) {
+bool nabi_pick_output_folder(const unsigned char *id, size_t len, bool prompt, bool remember_write) {
     bool attached; JNIEnv *env = environment(&attached);
     if (!env) return false;
     char source[65] = {0};
     if (len > 64) { release(attached); return false; }
     memcpy(source, id, len);
     jstring key = (*env)->NewStringUTF(env,source);
-    if (output_pick_method && key) (*env)->CallVoidMethod(env,activity,output_pick_method,key,(jboolean)prompt);
+    if (output_pick_method && key) (*env)->CallVoidMethod(env,activity,output_pick_method,key,(jboolean)prompt,(jboolean)remember_write);
     if (key) (*env)->DeleteLocalRef(env,key);
     bool ok = !clear_exception(env) && output_pick_method;
     release(attached); return ok;
@@ -322,7 +306,7 @@ void nabi_android_init(void *java_vm, void *native_activity) {
         {"nativeSupportsImage", "(Ljava/lang/String;)Z", (void *)supports_image},
     };
     (*env)->RegisterNatives(env, cls, methods, sizeof(methods) / sizeof(methods[0]));
-    output_pick_method = (*env)->GetMethodID(env,cls,"pickOutputFolder","(Ljava/lang/String;Z)V");
+    output_pick_method = (*env)->GetMethodID(env,cls,"pickOutputFolder","(Ljava/lang/String;ZZ)V");
     output_store_method = (*env)->GetMethodID(env,cls,"storeConverted","(Ljava/lang/String;)I");
     pick_method = (*env)->GetMethodID(env, cls, "pickImages", "()V");
     copy_method = (*env)->GetMethodID(env, cls, "copyText", "(Ljava/lang/String;)V");
@@ -474,8 +458,6 @@ uint64_t nabi_android_source_epoch(void) {
 
 typedef uint8_t *(*nabi_alloc)(void *, size_t);
 
-// Copies an ARGB_8888 (premultiplied RGBA bytes) bitmap into a buffer the
-// caller allocates for the exact size, then recycles the bitmap. 0 is success.
 static int copy_bitmap(JNIEnv *env, jobject bitmap, nabi_alloc alloc, void *context,
         uint32_t *width, uint32_t *height) {
     if (!bitmap) return 2;
@@ -500,7 +482,6 @@ static int copy_bitmap(JNIEnv *env, jobject bitmap, nabi_alloc alloc, void *cont
     return result;
 }
 
-// Called on Rust decode workers. Returns an owned read-only descriptor or -1.
 int nabi_android_open_source(int kind, const unsigned short *token, size_t length) {
     bool attached; JNIEnv *env = environment(&attached);
     if (!env) return -1;
@@ -531,7 +512,6 @@ int nabi_android_decode_scaled(const unsigned short *path, size_t path_length, u
         nabi_alloc alloc, void *context, uint32_t *width, uint32_t *height, uint32_t *original) {
     bool attached; JNIEnv *env = environment(&attached);
     if (!env) return 2;
-    // UTF-16 avoids NewStringUTF's modified-UTF-8 rules for emoji names.
     jstring value = (*env)->NewString(env, path, (jsize)path_length);
     jintArray size = (*env)->NewIntArray(env, 2);
     jobject bitmap = NULL;
@@ -591,7 +571,6 @@ void nabi_mobile_exit(void) {
     clear_exception(env); release(attached);
 }
 
-// The Java host handles API-level differences and app-specific preferences.
 size_t nabi_locale_languages(unsigned char *buffer, size_t capacity) {
     bool attached; JNIEnv *env = environment(&attached);
     if (!env) return 0;

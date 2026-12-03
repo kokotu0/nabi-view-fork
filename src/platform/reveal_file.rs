@@ -1,4 +1,3 @@
-//! Select a file in the OS file manager. Call from a worker, never the UI thread.
 use std::path::{Path, PathBuf};
 
 pub fn supported() -> bool {
@@ -13,7 +12,6 @@ pub fn reveal(path: &Path) -> Result<(), String> {
 }
 
 fn file_path(path: &Path) -> Result<PathBuf, String> {
-    // Keep the selected directory entry, including a symlink, instead of its target.
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
     if !metadata.is_file() && !metadata.is_symlink() {
@@ -49,8 +47,6 @@ mod platform {
     }
 
     fn shell_path(path: &Path) -> Result<Vec<u16>, String> {
-        // Shell parsing names use ordinary drive/UNC paths. Preserve UTF-16 even
-        // for names that cannot be represented as a Rust String.
         let units: Vec<u16> = path
             .as_os_str()
             .encode_wide()
@@ -82,8 +78,6 @@ mod platform {
             let mut item = ItemId(std::ptr::null_mut());
             SHParseDisplayName(PCWSTR(path.as_ptr()), None, &mut item.0, 0, None)
                 .map_err(|error| error.to_string())?;
-            // With zero child IDs, the absolute item ID identifies the file to
-            // select and the Shell opens its parent directory.
             SHOpenFolderAndSelectItems(item.0, None, 0).map_err(|error| error.to_string())
         }
     }
@@ -121,8 +115,6 @@ mod platform {
     use super::*;
 
     pub fn reveal(path: &Path) -> Result<(), String> {
-        // The absolute path is one argv item and cannot become an option even
-        // when the file name begins with a dash. No shell interprets the name.
         let mut command = std::process::Command::new("/usr/bin/open");
         command.arg("-R").arg(path);
         run_command(&mut command)
@@ -180,8 +172,6 @@ fn file_manager_command(path: &[u8]) -> Result<std::process::Command, String> {
         "/org/freedesktop/FileManager1",
         "org.freedesktop.FileManager1.ShowItems",
     ]);
-    // URI escaping also prevents dbus-send's comma-separated array syntax from
-    // splitting a single file name into multiple item parameters.
     command.arg(format!("array:string:{uri}")).arg("string:");
     Ok(command)
 }

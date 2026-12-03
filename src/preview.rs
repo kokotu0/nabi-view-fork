@@ -1,5 +1,3 @@
-//! Bounded, read-only first-frame decoding for independent OS preview hosts.
-//! This entry point never opens a viewer, settings database, or application cache.
 use std::{
     io::{Read, Write},
     path::Path,
@@ -15,7 +13,6 @@ static DECODER: Mutex<()> = Mutex::new(());
 pub struct Preview {
     pub width: u32,
     pub height: u32,
-    /// Straight-alpha, sRGB RGBA8, top row first.
     pub rgba: Vec<u8>,
 }
 
@@ -29,8 +26,6 @@ fn decode(path: &Path, max_side: u32) -> Result<Preview, String> {
     }
     let started = Instant::now();
     let frame = crate::core::media::decode_still(path, max_side)?;
-    // The shared decoder checks dimensions/allocation before decoding. Native
-    // codec calls cannot be interrupted here; the OS owns the host lifetime.
     if started.elapsed() > Duration::from_secs(10) {
         return Err("Preview decoding exceeded its time budget.".into());
     }
@@ -54,9 +49,6 @@ pub fn decode_path(path: &Path, max_side: u32) -> Result<Preview, String> {
     decode(path, max_side)
 }
 
-/// The supplied stream is copied into a bounded private temporary file. Neither
-/// the source stream nor any viewer state is modified. Temporary files are
-/// removed before returning, including decoder errors.
 pub fn decode_stream(source: impl Read, extension: &str, max_side: u32) -> Result<Preview, String> {
     let _permit = DECODER.try_lock().map_err(|_| "Preview decoder is busy.")?;
     if !(1..=MAX_SIDE).contains(&max_side) {
@@ -87,8 +79,6 @@ fn temporary_directory() -> Result<std::path::PathBuf, String> {
 #[cfg(windows)]
 fn temporary_directory() -> Result<std::path::PathBuf, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr};
-    // The system preview surrogate runs at low integrity. Its private staging
-    // files must go to LocalLow, never the user's ordinary medium-integrity Temp.
     #[repr(C)]
     struct Guid {
         a: u32,

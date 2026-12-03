@@ -1,4 +1,3 @@
-//! Shared layout for questions with a cancel action and one affirmative action.
 use super::*;
 use crate::ui::direction;
 
@@ -27,8 +26,6 @@ pub(super) fn show(
         .show(ctx, |ui| {
             forms::style(ui);
             ui.set_width(width);
-            // An anchored Area starts with its previous size. Let the scroll area
-            // grow to the safe height when a resize makes text or buttons wrap.
             ui.set_max_height((screen.height() - 24. - inset).max(1.));
             egui::ScrollArea::vertical()
                 .auto_shrink([false, true])

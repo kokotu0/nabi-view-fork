@@ -311,8 +311,6 @@ fn visit_frames(
     Ok(())
 }
 
-// GIF's absent loop extension means play once. Its finite loop field counts
-// repeats after the first play, unlike APNG and WebP's total play counts.
 fn gif_plays(path: &Path) -> Result<u32> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut header = [0; 13];

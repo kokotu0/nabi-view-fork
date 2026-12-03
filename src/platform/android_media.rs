@@ -1,7 +1,3 @@
-//! Android MediaStore and Storage Access Framework sources, opened on demand.
-//! Tokens (a MediaStore volume/ID or a document URI) stay in memory only; disk
-//! cache identities hash them, and no URI or grant is persisted here. The Java
-//! host owns permission checks and every ContentResolver call.
 use crate::core::documents::ProviderCache;
 use std::{
     fs::File,
@@ -13,18 +9,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// MediaStore image while the app can read every photo.
 pub(crate) const MEDIA_STORE: i32 = 1;
-/// A document inside a granted SAF tree.
 pub(crate) const DOCUMENT: i32 = 2;
-/// MediaStore image under Android 14+ partial ("selected photos") access.
 pub(crate) const MEDIA_STORE_PARTIAL: i32 = 3;
 
-/// Bumped when full photo access is lost. MediaStore identities captured
-/// before then stop being valid at once, like a revoked iOS capability.
 static ACCESS_REVISION: AtomicU64 = AtomicU64::new(0);
 
-// Collection covers also change when photo membership or a limited grant changes.
 #[cfg(target_os = "android")]
 static COLLECTION_REVISION: AtomicU64 = AtomicU64::new(0);
 
@@ -38,7 +28,6 @@ pub(crate) fn collection_changed() {
     COLLECTION_REVISION.fetch_add(1, Ordering::AcqRel);
 }
 
-/// The host resolves built-in collections using the current MediaStore grant.
 #[cfg(target_os = "android")]
 pub(crate) fn collection_cover(id: &str, edge: u32) -> Option<eframe::egui::ColorImage> {
     if !crate::core::photo_library::ANDROID
@@ -55,18 +44,14 @@ pub(crate) fn access_changed() {
     ACCESS_REVISION.fetch_add(1, Ordering::AcqRel);
 }
 
-/// Java reports milliseconds since the epoch; zero or less means unknown.
 pub(crate) fn modified_time(millis: i64) -> Option<SystemTime> {
     (millis > 0).then(|| SystemTime::UNIX_EPOCH + Duration::from_millis(millis as u64))
 }
 
-/// Namespace, version and a fixed hash of the token: bounded in size, stable
-/// across releases, and never the URI itself.
 fn identity(kind: i32, token: &str, bytes: u64) -> Option<Vec<u8>> {
     let namespace: &[u8] = match kind {
         MEDIA_STORE => b"android-mediastore-v1",
         DOCUMENT => b"android-document-v1",
-        // Partial access can change outside the app: no persistent identity.
         _ => return None,
     };
     if token.is_empty() {
@@ -84,8 +69,6 @@ fn identity(kind: i32, token: &str, bytes: u64) -> Option<Vec<u8>> {
     Some(identity)
 }
 
-/// Cache policy for one listed source. Without a change stamp the source still
-/// opens and gets OS thumbnails, but never a persistent cache key.
 pub(crate) fn provider_cache(
     kind: i32,
     token: &str,
@@ -93,7 +76,6 @@ pub(crate) fn provider_cache(
     bytes: u64,
 ) -> ProviderCache {
     let valid: Arc<dyn Fn() -> bool + Send + Sync> = if kind == DOCUMENT {
-        // A revoked tree grant fails the read itself.
         Arc::new(|| true)
     } else {
         let revision = ACCESS_REVISION.load(Ordering::Acquire);
@@ -114,8 +96,6 @@ pub(crate) fn provider_cache(
     cache
 }
 
-/// Copies at most `limit + 1` bytes, so the caller can reject an oversized
-/// source without reading all of it. Checks cancellation between chunks.
 pub(crate) fn copy_limited(
     mut source: impl Read,
     output: &mut File,
@@ -144,7 +124,6 @@ pub(crate) fn copy_limited(
     }
 }
 
-/// Reads one source when a decoder first needs its pixels.
 #[cfg(target_os = "android")]
 pub(crate) fn loader(
     kind: i32,
@@ -159,14 +138,11 @@ pub(crate) fn loader(
         if fd < 0 {
             return Err("The selected document could not be opened.".into());
         }
-        // The host detaches an owned descriptor; File closes it on every path.
         let source = unsafe { File::from_raw_fd(fd) };
         copy_limited(source, output, limit, live)
     })
 }
 
-/// Decodes through Android's ImageDecoder at most `max_side` and `max_pixels`,
-/// upright and in sRGB. None lets the caller fall back to the Rust decoders.
 #[cfg(target_os = "android")]
 pub(crate) fn decode_scaled(
     path: &std::path::Path,
@@ -207,7 +183,6 @@ mod ffi {
         ) -> i32;
     }
 
-    /// Output buffer that the native side fills; refuses more than `limit`.
     struct Target {
         buffer: Vec<u8>,
         limit: usize,
@@ -225,7 +200,6 @@ mod ffi {
     fn image(target: Target, width: u32, height: u32) -> Option<egui::ColorImage> {
         let size = [width as usize, height as usize];
         (width > 0 && height > 0 && target.buffer.len() == size[0] * size[1] * 4)
-            // Android ARGB_8888 bitmaps hold premultiplied RGBA bytes.
             .then(|| egui::ColorImage::from_rgba_premultiplied(size, &target.buffer))
     }
 
@@ -306,7 +280,6 @@ mod tests {
     use super::*;
     use crate::core::documents::{ImportBatch, provider_cache_identity};
 
-    /// `access_changed` is process-wide; media identity checks must not race it.
     static ACCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn register(
@@ -342,12 +315,10 @@ mod tests {
         };
         let first = key(MEDIA_STORE, "external_primary\n42", 1_700_000_000_000);
         assert!(first.is_some());
-        // A new import makes a new placeholder path; the key stays the same.
         assert_eq!(
             first,
             key(MEDIA_STORE, "external_primary\n42", 1_700_000_000_000)
         );
-        // An edit, another item, or another namespace is a different entry.
         assert_ne!(
             first,
             key(MEDIA_STORE, "external_primary\n42", 1_700_000_001_000)
@@ -382,7 +353,6 @@ mod tests {
             1_700_000_000_000,
         );
         let identity = provider_cache_identity(&document).unwrap().unwrap();
-        // The URI itself never appears in the identity.
         assert!(
             !identity
                 .bytes

@@ -3,7 +3,7 @@ set -eu
 
 usage() {
     cat <<'EOF'
-Usage: sh build/package-macos.sh [--target TARGET] [--dmg | --dmg-only] [--no-build] [--dry-run] [--print-output-dir]
+Usage: sh build/package-macos.sh [--target TARGET] [--dmg | --dmg-only] [--open-dmg] [--no-build] [--dry-run] [--print-output-dir]
 
 TARGET: aarch64-apple-darwin | x86_64-apple-darwin | universal
 Without --target, build the Rust host architecture.
@@ -20,6 +20,7 @@ The bundle is ad-hoc signed for local use, not notarized or App Store signed.
 --no-build packages existing release binaries without compiling.
 App packaging fetches locked crate sources as needed for complete license notices.
 --dmg-only creates only the DMG from the existing app, leaving the app untouched.
+--open-dmg opens the finished DMG after successful verification and publication.
 DMG creation writes its layout directly; no disk mount or Finder automation is used.
 --dry-run prints the build plan without building or changing files.
 --print-output-dir prints only the resolved output directory, without building.
@@ -29,6 +30,7 @@ EOF
 target=''
 dry_run=false
 dmg=false
+open_dmg=false
 dmg_only=false
 no_build=false
 print_output=false
@@ -42,6 +44,7 @@ while [ "$#" -gt 0 ]; do
             ;;
         --dry-run) dry_run=true; shift ;;
         --dmg) dmg=true; shift ;;
+        --open-dmg) open_dmg=true; shift ;;
         --dmg-only) dmg=true; dmg_only=true; no_build=true; shift ;;
         --no-build) no_build=true; shift ;;
         --print-output-dir) print_output=true; shift ;;
@@ -131,6 +134,7 @@ if [ "$dry_run" = true ]; then
     if [ "$dmg" = true ]; then
         echo 'Write Retina artwork and Finder layout; create HFS+ image without mounting; verify the embedded app; compress to UDZO.'
         printf 'Verify styled drag-to-Applications disk image: %s\n' "$dmg_output"
+        [ "$open_dmg" = false ] || printf 'Open verified DMG: %s\n' "$dmg_output"
     fi
     exit 0
 fi
@@ -172,7 +176,6 @@ if [ "$no_build" = false ]; then
             }
         done
     fi
-    # notices.py resolves all locked platforms offline, so fetch the whole lockfile.
     cargo fetch --locked
     for arch in $targets; do
         cargo build --locked --release --bin nabi-view --target "$arch"
@@ -199,8 +202,6 @@ else
             exit 1
         }
     done
-    # Even native-only builds can lack the other locked platforms' sources.
-    # Fetch those for complete license notices without recompiling anything.
     [ "$no_build" = false ] || cargo fetch --locked
     "$python" build/notices.py
 fi
@@ -228,8 +229,6 @@ restore_output() {
     restore_candidate=$1
     restore_backup=$2
     restore_destination=$3
-    # A missing candidate means it has already been installed. Otherwise the
-    # destination, if present, is still the original and must not be removed.
     if [ ! -e "$restore_candidate" ] && [ -e "$restore_destination" ]; then
         rm -rf "$restore_destination" || return 1
     fi
@@ -284,8 +283,6 @@ else
     codesign --verify --strict "$app"
 fi
 if [ "$dmg" = true ]; then
-    # Publish from a temporary directory beside the final DMG, so replacing
-    # it is an atomic rename even when CARGO_TARGET_DIR is on another disk.
     mkdir -p "$dmg_dir"
     dmg_staging=$(mktemp -d "$dmg_dir/.nabi-dmg.XXXXXXXX")
     mkdir -p "$staging/dmg/.background" "$staging/verification"
@@ -294,16 +291,11 @@ if [ "$dmg" = true ]; then
     xcrun clang -fobjc-arc -framework Cocoa build/macos/dmg-artwork.m -o "$staging/dmg-artwork"
     "$staging/dmg-artwork" "$staging/dmg/.background/background.tiff" \
         "$staging/dmg-preview.png" assets/icons/png/nabi-icon-1024.png
-    # Build a file-backed HFS+ image directly through DiscRecording. Nothing
-    # is attached as a device, and the Finder layout is written in advance.
     run_dmg_step '1/6 설치 화면 구성 파일 생성' \
         "$python" build/macos/dmg-layout.py "$staging/dmg"
     run_dmg_step '2/6 디스크 연결 없이 이미지 생성' \
         hdiutil makehybrid -hfs -default-volume-name 'NABI View' \
         -o "$staging/uncompressed.dmg" "$staging/dmg"
-    # DiscRecording can synthesize Finder metadata for files in the signed
-    # bundle. Normalize it and verify the actual image contents before signing
-    # off on the extracted app, rather than checking only the source bundle.
     run_dmg_step '3/6 이미지 내부 앱 검증' \
         "$python" build/macos/hfs-image.py "$staging/uncompressed.dmg" \
         "$staging/dmg/NABI View.app" "$staging/verification/NABI View.app"
@@ -315,13 +307,10 @@ if [ "$dmg" = true ]; then
 fi
 if [ "$dmg_only" = false ]; then
     if [ -e "$output" ]; then
-        # Replace only a previous bundle generated at our output path.
         old_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$output/Contents/Info.plist")
         [ "$old_id" = saro.nabi.NabiView ] || [ "$old_id" = saro.nabi.view ] || [ "$old_id" = dev.nabi.NabiView ] || { echo "Unexpected bundle at $output" >&2; exit 1; }
     fi
 fi
-# Keep all previous outputs until the entire replacement succeeds. The trap
-# rolls back installed candidates if a later move fails or is interrupted.
 replacing=true
 if [ "$dmg_only" = false ] && [ -e "$output" ]; then
     mv "$output" "$staging/previous.app"
@@ -343,4 +332,7 @@ if [ "$dmg_only" = false ]; then
 fi
 if [ "$dmg" = true ]; then
     printf 'DMG: %s\n' "$dmg_output"
+    if [ "$open_dmg" = true ]; then
+        open "$dmg_output" || printf 'DMG는 생성되었지만 자동으로 열 수 없습니다: %s\n' "$dmg_output" >&2
+    fi
 fi

@@ -1,14 +1,10 @@
-//! Recent folders and bookmarks share one overlay. Each list scrolls on its
-//! own: side by side when both fit, otherwise behind tabs.
 use super::*;
 use crate::core::library::{self, Entry, Kind};
 use std::sync::mpsc;
 
 const ROW_HEIGHT: f32 = 68.;
 const THUMBNAIL_SIZE: f32 = 56.;
-/// Narrowest list that still fits a thumbnail, two lines of text and its buttons.
 const MIN_COLUMN_WIDTH: f32 = 240.;
-/// Thumbnail textures kept across overlay visits; rows reload evicted ones.
 const TEXTURE_LIMIT: usize = 64;
 const THUMBNAIL_RESERVATION: usize =
     library::THUMBNAIL_EDGE as usize * library::THUMBNAIL_EDGE as usize * 4;
@@ -31,9 +27,7 @@ pub(super) struct Item {
     pub entry: Entry,
     can_remove: bool,
     can_rename: bool,
-    /// Independent of the saved page that a tap reopens.
     cover: Option<Cover>,
-    /// A ready strip texture for the active mobile document, under its own key.
     strip_cover: Option<(PathBuf, String)>,
     key: Option<String>,
 }
@@ -104,13 +98,11 @@ impl Item {
         }
     }
 
-    /// The current image's thumbnail, or the last one written for the entry.
     fn shown(&self) -> Option<&str> {
         self.key.as_deref().or(self.fallback())
     }
 
     fn fallback(&self) -> Option<&str> {
-        // System collections must use the currently granted set of photos.
         match self.cover {
             Some(Cover::Collection(_)) => None,
             _ => self.entry.thumbnail.as_deref(),
@@ -135,10 +127,8 @@ impl Item {
 #[derive(Default)]
 pub(super) struct Library {
     pub open: bool,
-    /// The list shown when only one fits.
     tab: Kind,
     pub items: Vec<Item>,
-    /// Folder opened in this window, recorded once its first image is painted.
     pub remember: Option<PathBuf>,
     pub clear_prompt: bool,
     pub dialog: Option<BookmarkDialog>,
@@ -154,8 +144,6 @@ pub(super) struct Library {
 
 impl Library {
     fn only_starter_bookmarks(&self) -> bool {
-        // Initial Android and iOS collections have DB rows, and most of
-        // them are removable. A visited, renamed or page-specific entry is personal.
         self.items.iter().all(|item| {
             item.entry.kind == Kind::Bookmark
                 && item.entry.name.is_none()
@@ -176,7 +164,6 @@ impl Library {
         let mut item = if let Some(index) = stored {
             self.items.remove(first + index)
         } else {
-            // This shortcut has no database row to rename or remove.
             let mut shortcut = Item::new(Entry {
                 kind: Kind::Bookmark,
                 folder,
@@ -227,12 +214,10 @@ impl Library {
             .chain(self.opening_preview.iter().map(|preview| &preview.texture))
     }
 
-    /// Reclaim the least recently shown thumbnails, including the count limit.
     pub(super) fn trim_thumbnails(&mut self, bytes_to_free: usize) -> usize {
         self.trim_thumbnails_except(bytes_to_free, None)
     }
 
-    /// Reserve space for new rows without cycling thumbnails already visible.
     fn trim_thumbnails_except(
         &mut self,
         bytes_to_free: usize,
@@ -267,8 +252,6 @@ impl Library {
                 break;
             }
             if let Some((texture, _)) = textures.remove(&key) {
-                // The rename dialog may still own this exact texture. Removing
-                // the map's reference does not reclaim its pixels in that case.
                 if !previews.contains(&Some(texture.id())) {
                     freed = freed.saturating_add(texture.byte_size());
                 }
@@ -277,8 +260,6 @@ impl Library {
         freed
     }
 
-    /// Also disconnect queued results, so cleared pixels cannot be restored by
-    /// a worker that was already decoding when pressure or deletion arrived.
     pub(super) fn clear_thumbnails(&mut self) {
         if let Some(worker) = &self.thumbnails.worker {
             worker.limit.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -326,8 +307,6 @@ impl Library {
         self.retain_current_thumbnails();
     }
 
-    /// Older databases may have recorded a mobile folder's thumbnail on only
-    /// the row that first requested it. Its other row can reuse that cache file.
     fn share_saved_covers(&mut self) {
         let saved: HashMap<_, _> = self
             .items
@@ -351,20 +330,17 @@ impl Library {
             self.tab = Kind::Bookmark;
         }
     }
-    /// Library layers that take keyboard input away from the viewer.
     pub(super) fn modal(&self) -> bool {
         self.open || self.clear_prompt || self.dialog.is_some() || self.opening_preview_active()
     }
 }
 
-/// Adds a bookmark at the shown image, or renames an existing bookmark.
 pub(super) struct BookmarkDialog {
     folder: PathBuf,
     image: PathBuf,
     name: String,
     preview: Option<egui::TextureHandle>,
     rename: bool,
-    /// Adding to a bookmarked folder updates that bookmark.
     replaces: bool,
     focus: bool,
     error: String,
@@ -373,21 +349,15 @@ pub(super) struct BookmarkDialog {
 #[derive(Default)]
 struct Thumbnails {
     worker: Option<Worker>,
-    /// Textures by cache key, with the frame that last showed them.
     textures: HashMap<String, (egui::TextureHandle, u64)>,
     requested: HashSet<String>,
     failed: HashSet<String>,
-    /// Actual output size when a result could not fit. Retry only after enough
-    /// memory becomes available, including for larger legacy cache entries.
     required_bytes: HashMap<String, usize>,
 }
 
 struct Job {
-    /// The texture this job fills.
     shown: String,
-    /// Image to make the thumbnail from, and its cache key.
     source: Option<(Cover, String)>,
-    /// Thumbnail written earlier, shown when the image cannot be read.
     fallback: Option<String>,
     owner: (Kind, PathBuf),
     folder_cover: bool,
@@ -403,13 +373,10 @@ struct Done {
 
 struct Thumbnail {
     pixels: egui::ColorImage,
-    /// Record a newly stored thumbnail only for the image that produced it.
     written: Option<String>,
-    /// Older representative pixels keep their own identity in memory too.
     fallback: Option<String>,
 }
 
-/// Reads and writes thumbnail files away from the UI thread.
 struct Worker {
     jobs: mpsc::Sender<Job>,
     done: mpsc::Receiver<Done>,
@@ -481,7 +448,6 @@ fn make_thumbnail(
     }
     let mut error = String::from("No thumbnail");
     if let Some((Cover::Image(image), key)) = &job.source {
-        // Another window may already have written it.
         match library::load_thumbnail(dir, key)
             .map(|pixels| {
                 (
@@ -571,8 +537,6 @@ mod cache_disabled_tests {
                 owner: (Kind::Recent, root.path().to_owned()),
             };
 
-            // Hold publication until both jobs have been queued and the setting
-            // has changed. No next UI frame or new queue_thumbnail call is needed.
             std::fs::create_dir_all(&cache).unwrap();
             let lock = std::fs::File::options()
                 .read(true)
@@ -616,7 +580,6 @@ mod cache_disabled_tests {
             }
             assert!(!directory.exists(), "queued work wrote disabled thumbnails");
 
-            // Re-enabling through the same setting path updates this worker too.
             set_enabled(&mut app, true);
             let worker = app.library.thumbnails.worker.as_ref().unwrap();
             assert_eq!(
@@ -692,8 +655,6 @@ mod cache_disabled_tests {
 }
 
 impl Viewer {
-    /// Keep already queued thumbnail jobs in sync even when no new row needs
-    /// a thumbnail after the user changes the disk cache preference.
     pub(super) fn sync_library_cache_policy(&self) {
         if let Some(worker) = &self.library.thumbnails.worker {
             worker.limit.store(
@@ -728,13 +689,9 @@ impl Viewer {
         self.library.refresh_collection_covers();
         self.library.prefer_bookmarks_if_recent_empty();
         self.prefill.dirty = true;
-        // Unused thumbnails stay: the viewer's strip shares this store, and
-        // the disk cache limit removes the least recently used ones.
     }
 
-    /// Save the page where the recent entry should reopen.
     pub(super) fn remember_page(&mut self) {
-        // A folder whose first image was never painted has not been recorded.
         if !self.settings.remember_recent || self.library.remember.is_some() {
             return;
         }
@@ -747,7 +704,6 @@ impl Viewer {
         {
             return;
         }
-        // A page of an archive is saved by its path inside the archive.
         if let (Some(store), Some(image)) = (&self.store, self.files.get(self.focus_index))
             && let Err(error) = store.remember_page(&self.page_location(image))
         {
@@ -763,7 +719,6 @@ impl Viewer {
         if !self.library.open {
             return;
         }
-        // A folder may have been removed in the file manager while this list was open.
         if ctx.input(|input| input.events.contains(&egui::Event::WindowFocused(true))) {
             let tab = self.library.tab;
             self.reload_library();
@@ -909,7 +864,6 @@ impl Viewer {
         }
         if let Some(index) = opened {
             let entry = &self.library.items[index].entry;
-            // A macOS grant for the saved page can still resolve after a move.
             if self
                 .store
                 .as_ref()
@@ -919,7 +873,6 @@ impl Viewer {
                     .as_deref()
                     .is_none_or(|path| !library::page_exists(path))
             {
-                // Refresh both lists, including a second row for this same folder.
                 self.reload_library();
                 self.release_held_input();
                 return;
@@ -950,17 +903,12 @@ impl Viewer {
                     let status = self.library.preview_test_status;
                     status.and_then(|status| self.library_preview_for_open(index, &target, status))
                 };
-                // Open a concrete image, so the folder starts at its saved page
-                // in this window, a new window or on a phone alike.
                 let accepted = self.open_from_user(target);
                 #[cfg(any(target_os = "ios", test))]
                 if accepted && self.library.open && self.ios_access.dialog.is_none() {
                     self.start_library_preview(preview, ctx);
                 }
                 if accepted && !crate::app::is_mobile() {
-                    // Desktop may open another window. Mobile opens here and
-                    // reset_view() closes the library once the result is ready;
-                    // closing it at native request acceptance flashes the empty menu.
                     self.library.open = false;
                 }
             } else {
@@ -972,14 +920,12 @@ impl Viewer {
             self.remove_library_entry(index);
             self.library.prefer_bookmarks_if_recent_empty();
         }
-        // Keep this screen in place until a picker actually opens a source.
         if let Some(action) = action {
             self.run(action, ctx);
         }
         self.release_held_input();
     }
 
-    /// Confirms removing every recent folder; bookmarks stay.
     pub(super) fn clear_recent_window(&mut self, ctx: &egui::Context) {
         if !self.library.clear_prompt {
             return;
@@ -1034,7 +980,6 @@ impl Viewer {
         }
     }
 
-    /// Loads or creates thumbnails for rows shown this frame.
     fn request_thumbnails(&mut self, ctx: &egui::Context, visible: &[usize]) {
         if self.cache_budget() == 0 {
             return;
@@ -1118,8 +1063,6 @@ impl Viewer {
         self.library.trim_thumbnails(0);
     }
 
-    /// Reads a page of the archive open in this window from its extracted
-    /// file, which also works when the archive needs a password.
     fn use_extracted_page(&self, job: &mut Job) {
         if let Some((Cover::Image(image), _)) = &mut job.source
             && let Some(file) = self.extracted_page(image)
@@ -1158,7 +1101,6 @@ impl Viewer {
         }
     }
 
-    /// Shows finished thumbnails and records the files that were written.
     pub(super) fn poll_library_thumbnails(&mut self, ctx: &egui::Context) {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
@@ -1224,8 +1166,6 @@ impl Viewer {
                 thumbnails.textures.insert(shown, (texture, self.frame));
                 true
             } else {
-                // Do not upload then immediately evict the same pixels on every
-                // frame when the current image already occupies the budget.
                 thumbnails.required_bytes.insert(done.shown.clone(), needed);
                 false
             };
@@ -1238,8 +1178,6 @@ impl Viewer {
                 continue;
             };
             let (kind, folder) = done.owner;
-            // A mobile folder has the same cover in both lists. A deduplicated
-            // request must leave a persistent reference on each existing row.
             for &owner in if crate::app::is_mobile() {
                 &Kind::ALL[..]
             } else {
@@ -1252,7 +1190,6 @@ impl Viewer {
                     .find(|item| item.entry.kind == owner && item.entry.folder == folder);
                 if let Some(item) = item {
                     if fallback.is_some() && displayed {
-                        // This disk alternative precedes the active strip cover.
                         item.strip_cover = None;
                     }
                     if item.entry.thumbnail.as_deref() == Some(key.as_str()) {
@@ -1267,8 +1204,6 @@ impl Viewer {
                 }
             }
         }
-        // Release the idle thread, but retain a bounded set of textures so the
-        // next recent/bookmark visit can paint them in its first frame.
         if idle && !self.library.open && self.library.dialog.is_none() {
             self.library.thumbnails.worker = None;
             self.library.thumbnails.requested.clear();
@@ -1294,7 +1229,6 @@ impl Viewer {
         let Some(file) = self.files.get(self.focus_index).cloned() else {
             return;
         };
-        // In an archive the bookmark is the archive, at this page inside it.
         let image = self.page_location(&file);
         let Some((folder, _)) = library::container(&image) else {
             return;
@@ -1353,7 +1287,6 @@ impl Viewer {
                 .get(file.as_ref().unwrap_or(&dialog.image))
                 .map(|p| p.handle.clone());
         }
-        // Consume Enter before the text field and buttons react to it.
         let mut submit = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
         let mut cancel = false;
         let screen = ctx.viewport_rect();
@@ -1397,7 +1330,6 @@ impl Viewer {
                             .char_limit(120),
                     );
                     if dialog.focus {
-                        // Typing replaces the suggested title.
                         response.request_focus();
                         if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), response.id) {
                             state
@@ -1464,8 +1396,6 @@ impl Viewer {
         };
         ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::unique(NAME_FIELD)));
         if let Some(image) = image {
-            // Save a file cover while its imported source is still accessible.
-            // Built-in photo collections fetch their current cover when shown.
             if let Some((folder, _)) = library::container(&image)
                 && let Some(cover @ Cover::Image(_)) = Cover::for_entry(&folder, Some(&image))
                 && let Some(key) = cover.key(0)
@@ -1735,7 +1665,6 @@ fn entry_row(ui: &mut egui::Ui, item: &Item, texture: Option<&egui::TextureHandl
     }
 }
 
-/// Fits the thumbnail inside `rect`; a folder icon stands in until it loads.
 fn paint_thumbnail(
     ui: &egui::Ui,
     rect: Rect,

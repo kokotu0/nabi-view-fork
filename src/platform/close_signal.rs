@@ -1,4 +1,3 @@
-//! Per-user, cross-process graceful close requests. No process killing or PID files.
 use std::{
     fs,
     io::Write,

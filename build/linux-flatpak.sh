@@ -31,8 +31,6 @@ repo="$stage/repo"
 flatpak-builder --user --disable-rofiles-fuse --state-dir="$stage/state" \
     --repo="$repo" --arch="$arch" "$stage/app" "$manifest"
 
-# Signing is optional for local test bundles. Never create keys or export a
-# private key. An operator can opt into their existing GPG agent/keyring.
 if [ -n "${NABI_GPG_KEY_ID:-}" ]; then
     if [ -n "${NABI_GPG_HOME:-}" ]; then
         flatpak build-sign --arch="$arch" --gpg-sign="$NABI_GPG_KEY_ID" \

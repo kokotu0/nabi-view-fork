@@ -95,7 +95,6 @@ fn an_archive_opens_like_a_folder_but_refuses_moving_deleting_and_restoring() {
         let text = window.draw(None).0;
         assert!(text.contains(blocked), "{key:?}: {text}");
         assert!(!text.contains(tr("move-images")) || text.contains("(1/3)"));
-        // Another page clears the toast before the next command.
         window.draw(Some(Key::ArrowRight));
         window.draw(Some(Key::ArrowLeft));
         assert!(!window.draw(None).0.contains(blocked));
@@ -115,7 +114,6 @@ fn an_archive_opens_like_a_folder_but_refuses_moving_deleting_and_restoring() {
         "{text}"
     );
 
-    // Pages follow their path inside the archive, and nothing was changed.
     window.wait_for("(1/3)");
     window.draw(Some(Key::ArrowRight));
     window.wait_for("(2/3)");
@@ -135,7 +133,6 @@ fn an_encrypted_archive_asks_for_its_password_until_it_is_right() {
         let mut window = TestWindow::open(Some(archive.clone()));
         let text = wait_for_text(&mut window, tr("archive-password"));
         assert!(!text.contains(tr("the-password-is-incorrect")), "{text}");
-        // Keys type into the dialog instead of running viewer commands.
         window.draw_events(vec![Event::Text("wrong".into())], egui::Modifiers::NONE);
         window.draw(Some(Key::Enter));
         let text = wait_for_text(&mut window, tr("the-password-is-incorrect"));
@@ -162,7 +159,6 @@ fn cancelling_the_password_returns_to_the_start_screen() {
     window.draw(Some(Key::Escape));
     let text = wait_for_text(&mut window, tr("recent"));
     assert!(!text.contains(tr("archive-password")), "{text}");
-    // Nothing is left open, so file commands have nothing to refuse.
     window.draw(Some(Key::Escape));
     window.draw(Some(Key::Delete));
     let text = window.draw(None).0;
@@ -193,7 +189,6 @@ fn archives_are_remembered_and_bookmarked_at_their_page() {
     assert_eq!(bookmark.image, Some(saved_page.clone()));
     assert!(bookmark.available);
 
-    // Closing the window saves the page and deletes the extracted copies.
     window.app.on_exit();
     let recent = state
         .library()
@@ -204,12 +199,10 @@ fn archives_are_remembered_and_bookmarked_at_their_page() {
     assert_eq!(recent.folder, archive);
     assert_eq!(recent.image, Some(saved_page.clone()));
 
-    // The saved page opens the archive there.
     let mut reopened = TestWindow::open(Some(saved_page));
     reopened.reveal_controls();
     reopened.wait_for("(2/3)");
 
-    // Deleting the archive removes its saved page from both lists.
     drop(reopened);
     std::fs::remove_file(&archive).unwrap();
     assert!(state.library().unwrap().is_empty());

@@ -1,8 +1,6 @@
-# Rust build output (including directory links and nested local test projects)
 target
 /dist/
 
-# OS and local editor state
 .DS_Store
 ._*
 Thumbs.db
@@ -10,11 +8,9 @@ Desktop.ini
 .idea
 .vscode/
 
-# Private AI workspace (ignore both a directory and a symlink/junction)
 /ai
 /docs
 /assets/icons/README.md
-# Agent files can also be created inside source subdirectories.
 AGENTS.md
 AGENTS.override.md
 CLAUDE.md
@@ -51,7 +47,6 @@ opencode.jsonc
 /build/setup-ai.py
 /build/setup-ai.local.py
 
-# Local credentials, signing material, and user data
 .env
 .env.*
 !.env.example
@@ -89,7 +84,6 @@ opencode.jsonc
 *.sqlite3-wal
 *.sqlite3-shm
 
-# Generated local environments and artwork
 /tmp/
 /generated_images/
 **/runtime/
@@ -101,7 +95,6 @@ opencode.jsonc
 *.py[cod]
 *.rs.bk
 
-# Mobile IDE state and build output
 **/.gradle
 **/local.properties
 **/xcuserdata/

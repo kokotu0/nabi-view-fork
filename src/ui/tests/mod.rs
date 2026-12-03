@@ -38,7 +38,6 @@ struct TestWindow {
     maximized: bool,
     screen_size: egui::Vec2,
     monitor_size: Option<egui::Vec2>,
-    /// Native display scale (e.g. 1.25 for 125% on Windows).
     scale: f32,
     _storage: tempfile::TempDir,
     _images: Option<tempfile::TempDir>,
@@ -65,8 +64,6 @@ impl TestWindow {
         })
     }
 
-    /// The sample with the non-default gestures: the wheel turns pages, a plain
-    /// drag moves the window, and Ctrl/⌘ zooms or pans instead.
     fn sample_with_modifier_gestures() -> Self {
         Self::sample_with_settings(&crate::core::settings::Settings {
             language: crate::i18n::Language::Korean,
@@ -82,8 +79,6 @@ impl TestWindow {
     }
 
     fn sample_with_settings(settings: &crate::core::settings::Settings) -> Self {
-        // The user may add photos to the demo collection while running the app.
-        // Each test watches its own exact copy of the five original fixtures.
         let originals = [
             "01 Alpine Light.png",
             "02 Pelagic.png",
@@ -163,7 +158,6 @@ impl TestWindow {
     fn reveal_controls(&mut self) {
         self.pointer(500., 2.);
         self.draw(None);
-        // Area fade-in now follows real frame time; inspect settled paint colors.
         self.time += f64::from(self.ctx.global_style().animation_time);
         self.draw(None);
     }
@@ -171,7 +165,6 @@ impl TestWindow {
     fn titlebar_visible(&self) -> bool {
         self.paint.iter().any(|s| {
             matches!(&s.shape, Shape::Rect(r)
-                // Area fade-in changes the premultiplied fill color for its first frames.
                 if r.fill.a() > 0
                     && r.rect.top() <= 1.
                     && r.rect.width() >= self.screen_size.x - 2.
@@ -364,8 +357,6 @@ impl TestWindow {
         viewport.maximized = Some(self.maximized);
         viewport.monitor_size = self.monitor_size;
         viewport.native_pixels_per_point = Some(self.scale);
-        // eframe gives the application the native events before egui starts its
-        // focus traversal, then calls logic before ui for a visible frame.
         self.app.raw_input_hook(&self.ctx, &mut input);
         let mut output = self.ctx.run_ui(input, |ui| {
             self.app.logic(ui.ctx(), &mut self.frame);
@@ -431,8 +422,6 @@ impl TestWindow {
             })
             .expect("The image must be drawn before the metadata");
 
-        // Inspect normal-weight text and its outline before
-        // tessellation, independently of the GPU and font rasterizer.
         let painted = &self.paint[photo_index + 1..];
         let (white_index, white, visible_text) = painted
             .iter()
@@ -617,9 +606,23 @@ fn checked_sample_pages(window: &TestWindow) -> Vec<usize> {
 }
 
 fn settle_checks(window: &mut TestWindow) {
-    // read_response may still return the previous frame's removed badge.
     window.draw(None);
     window.draw(None);
+}
+
+fn press_undo(window: &mut TestWindow) {
+    let modifiers = egui::Modifiers {
+        command: true,
+        ctrl: !cfg!(target_os = "macos"),
+        mac_cmd: cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    window.draw_events(
+        [true, false]
+            .map(|pressed| key_event(Key::Z, pressed, false, modifiers))
+            .into(),
+        modifiers,
+    );
 }
 
 fn shift_navigation(window: &mut TestWindow, key: Key) -> String {
@@ -730,8 +733,6 @@ fn choose_shortcut_action(window: &mut TestWindow, current_title: &str, action_t
         .expect("Missing action selector in shortcut editor");
     window.click(current);
     for _ in 0..24 {
-        // Let smooth wheel scrolling finish before the click helper adds its
-        // pointer-move frame; otherwise the row can move under that pointer.
         for _ in 0..24 {
             window.draw(None);
         }
@@ -757,8 +758,6 @@ fn choose_shortcut_action(window: &mut TestWindow, current_title: &str, action_t
             window.click(position);
             return;
         }
-        // The function list is deliberately scrollable. Reach later commands
-        // with real wheel input rather than clicking text outside its clip.
         let popup = window
             .paint
             .iter()

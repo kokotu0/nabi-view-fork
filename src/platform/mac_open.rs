@@ -62,8 +62,6 @@ pub fn take_about() -> bool {
     ABOUT.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// AppKit delivers documents used to launch the app before didFinishLaunching.
-/// An already-requested CLI window owns its startup content even in that interval.
 enum Phase {
     Launching { first_window_available: bool },
     Running,
@@ -137,8 +135,6 @@ pub fn install(explicit_start: bool) {
 
 pub fn set_context(ctx: egui::Context) {
     let _ = CONTEXT.set(ctx);
-    // winit installs its default menu during didFinishLaunching, after our
-    // notification observer may have run. CreationContext is after that step.
     unsafe { nabi_configure_menu() };
 }
 
@@ -190,7 +186,6 @@ extern "C" fn nabi_reopen_application() {
     wake();
 }
 
-// Copy NSURL.fileSystemRepresentation while the Apple event still owns the URL.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn nabi_enqueue_open_document(path: *const c_char) {
     if path.is_null() {
@@ -236,7 +231,7 @@ mod tests {
     #[test]
     fn explicit_launch_and_quit_do_not_create_duplicate_windows() {
         let mut requests = Requests::starting(true);
-        requests.reopen(); // startup isn't a Dock re-open
+        requests.reopen();
         requests.open("another.png".into());
         assert_eq!(requests.take_initial(), None);
         assert_eq!(requests.pending.len(), 1);
@@ -253,14 +248,11 @@ mod tests {
     }
 }
 
-// egui-winit 0.37 keeps its minimized flag set after a Dock restore.
-// Let AppKit minimize the window and report visibility through occlusion events.
 #[cfg(not(test))]
 pub fn minimize() {
     unsafe { nabi_minimize_window() };
 }
 
-/// Called only from the native UI thread. Returns the actual fullscreen state.
 #[cfg(not(test))]
 pub fn fullscreen(enabled: bool, blackout: bool) -> bool {
     unsafe { nabi_set_fullscreen(enabled, blackout) }

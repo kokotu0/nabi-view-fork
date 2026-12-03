@@ -1,4 +1,3 @@
-//! Categorized settings share the viewer's existing commands and persistence.
 use super::*;
 
 pub(super) struct ShortcutEditor {
@@ -28,12 +27,9 @@ const SECTIONS: &[(&str, &str)] = &[
     ("about", "open-source-licenses"),
 ];
 
-// Indexes into `SECTIONS`.
 const GENERAL_SECTION: usize = 0;
-/// OS file associations, which phones manage outside the app.
 const CONNECTIONS_SECTION: usize = 1;
 const CACHE_SECTION: usize = 2;
-/// The same position shows mouse controls on desktop and touch controls on mobile.
 const INPUT_SECTION: usize = 3;
 const SHORTCUTS_SECTION: usize = 4;
 const DATA_SECTION: usize = 5;
@@ -93,7 +89,6 @@ impl Viewer {
         }
         let mut section = self.settings_section.min(SECTIONS.len() - 1);
         let mobile = crate::app::is_mobile();
-        // Use the current app width, including tablet split-screen windows.
         let compact = overlay::compact(ctx);
         if mobile && hidden_on_mobile(section) {
             section = GENERAL_SECTION;
@@ -494,7 +489,6 @@ impl Viewer {
                     .suffix("%"),
             );
         });
-        // Two-page layouts are offered only on landscape displays.
         if self.landscape {
             settings_row(ui, tr("layout"), 370., |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -567,7 +561,6 @@ impl Viewer {
                 defaults.key_repeat_ms,
             ),
         ] {
-            // Hardware keyboards repeat keys on phones too; there is no cursor to hide.
             if crate::app::is_mobile() && label == "hide-cursor-after" {
                 continue;
             }
@@ -593,7 +586,6 @@ impl Viewer {
                 )
                 .changed()
                 {
-                    // Whole steps only: the field shows one decimal.
                     let steps = (seconds * 1000. / f64::from(step)).round() as u32;
                     *value = steps.saturating_mul(step).clamp(min, max);
                 }
@@ -657,7 +649,6 @@ impl Viewer {
             self.history_settings(ui, ctx);
             self.move_history_settings(ui);
             ui.add_space(10.);
-            // Bookmarks and recent folders are prepared on disk while idle.
             settings_row(ui, tr("prepare-recent-and-bookmarked-folders"), 32., |ui| {
                 if ui
                     .checkbox(&mut self.settings.prefill_library, "")
@@ -787,11 +778,11 @@ impl Viewer {
     fn mouse_settings(&mut self, ui: &mut egui::Ui) {
         use limits::{CLICK_MENU, MOUSE_NONE};
         let before = self.settings.mouse.clone();
-        // Ctrl on Windows/Linux, ⌘ on macOS: the same key as "Primary" shortcuts.
         let modifier = shortcut_label("Primary");
         let modified = |key| crate::i18n::format(key, &[("modifier", &modifier)]);
         let wheel = [
             ("page", tr("turn-pages").to_owned()),
+            ("select-page", tr("select-and-turn-pages").to_owned()),
             ("zoom", tr("zoom").to_owned()),
             (MOUSE_NONE, tr("no-action").to_owned()),
         ];
@@ -817,6 +808,16 @@ impl Viewer {
             &modified("modified-mouse-wheel"),
             "primary-wheel",
             &mut mouse.primary_wheel,
+            &wheel,
+        );
+        gesture_row(
+            ui,
+            &crate::i18n::format(
+                "modified-mouse-wheel",
+                &[("modifier", &shortcut_label("Shift"))],
+            ),
+            "shift-wheel",
+            &mut mouse.shift_wheel,
             &wheel,
         );
         settings_row(ui, tr("reverse-wheel-direction"), 32., |ui| {
@@ -1157,8 +1158,6 @@ impl Viewer {
         let mut save = false;
         let mut delete = false;
         let mut cancel = false;
-        // Escape is handled by keyboard(): record it for Close window, cancel
-        // other captures, or dismiss an idle editor without closing settings.
         egui::Modal::new(egui::Id::unique("shortcut-editor"))
             .frame(egui::Frame::NONE.fill(Color32::from_black_alpha(250)).inner_margin(18).corner_radius(4.))
             .show(ctx, |ui| {
@@ -1395,7 +1394,6 @@ pub(super) fn settings_row(
     ui.separator();
 }
 
-/// One gesture row; an unknown stored value still shows as its raw ID.
 fn gesture_row(
     ui: &mut egui::Ui,
     label: &str,

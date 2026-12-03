@@ -1,4 +1,3 @@
-// API review 2026-11-08: https://developer.apple.com/documentation/uikit/uidocumentpickerviewcontroller
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <CoreText/CoreText.h>
@@ -39,9 +38,6 @@ extern bool nabi_photos_is_collection(NSString *identifier);
 extern void nabi_photos_open(NSString *identifier, void (^completion)(void));
 extern int nabi_photos_read(NSString *token, int fd, uint64_t limit, bool (*live)(void *), void *context);
 
-// iOS 27 requires scene-based lifecycle adoption. UIKit creates the single
-// window scene from Info.plist; winit attaches its own window and root view
-// controller when the application becomes active. Keep ownership in winit.
 @interface NabiSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @end
 
@@ -52,8 +48,6 @@ extern int nabi_photos_read(NSString *token, int fd, uint64_t limit, bool (*live
 }
 @end
 
-// Available memory is constrained by both system RAM and the app's jetsam
-// allocation ceiling. Unlike desktops, total is the effective app ceiling.
 bool nabi_mobile_memory(uint64_t *total, uint64_t *available) {
     @autoreleasepool {
         uint64_t headroom = os_proc_available_memory();
@@ -73,8 +67,6 @@ bool nabi_mobile_memory(uint64_t *total, uint64_t *available) {
             uint64_t free_pages = (uint64_t)vm.free_count + vm.inactive_count;
             if (page && free_pages <= UINT64_MAX / page) {
 #if TARGET_OS_SIMULATOR
-                // Simulator can report zero for an unavailable jetsam limit.
-                // In that case use the Mac's measured memory, as on desktop.
                 if (!headroom) {
                     *total = physical;
                     *available = physical;
@@ -93,7 +85,6 @@ static UIWindow *nabi_window(void) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows) if (window.isKeyWindow) return window;
     }
-    // Retain the fallback for windows that have not yet joined a scene.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     for (UIWindow *window in UIApplication.sharedApplication.windows) if (window.isKeyWindow) return window;
@@ -126,12 +117,7 @@ const char *nabi_mobile_font(void) {
     return path.UTF8String;
 }
 
-// winit owns the root view controller. Its class answers orientation and
-// home-indicator queries from these values instead of winit's defaults.
 static UIInterfaceOrientationMask nabi_orientations = UIInterfaceOrientationMaskAll;
-// The OS-selected orientation before the viewer overrides it. In particular,
-// Control Center's portrait lock need not generate a new device-rotation event
-// when the user releases the viewer's landscape override while holding still.
 static UIInterfaceOrientation nabi_system_orientation = UIInterfaceOrientationUnknown;
 static __weak UIWindowScene *nabi_orientation_scene;
 static BOOL nabi_immersive;
@@ -139,9 +125,6 @@ static int nabi_window_mode = -2;
 static void nabi_apply_orientation(UIViewController *controller, UIWindow *window,
                                    UIInterfaceOrientationMask restoreOrientation);
 
-// Compare the whole window with its own display in one coordinate space. Safe
-// areas, device idiom, display count, and orientation request results do not
-// determine whether this window is a standalone or a windowed presentation.
 static int nabi_detect_window_mode(UIWindow *window) {
     UIScreen *screen = window.screen;
     if (!window || !screen || !window.rootViewController) return -1;
@@ -160,8 +143,6 @@ static int nabi_detect_window_mode(UIWindow *window) {
     return fillsDisplay ? 0 : 1;
 }
 
-// A full-screen Duo inner display uses regular/regular traits in either
-// orientation. The cover display has a compact axis, including in tent pose.
 static BOOL nabi_has_hinge;
 static int nabi_orientation_policy(UIWindow *window) {
     int mode = nabi_detect_window_mode(window);
@@ -177,7 +158,6 @@ static void nabi_publish_window_mode(UIWindow *window) {
     if (state == nabi_window_mode) return;
     nabi_window_mode = state;
     if (state > 0 && nabi_orientations != UIInterfaceOrientationMaskAll) {
-        // Release a previous lock immediately; Rust retains the user's choice.
         nabi_orientations = UIInterfaceOrientationMaskAll;
         if (window.rootViewController) nabi_apply_orientation(window.rootViewController, window, 0);
     }
@@ -187,24 +167,25 @@ static void nabi_publish_window_mode(UIWindow *window) {
 static void nabi_schedule_window_mode_refresh(void);
 static char nabi_geometry_observation;
 
-// This noninteractive view receives UIKit layout events without replacing any
-// of winit's view/controller methods. It also works with the legacy nil scene.
 @interface NabiWindowModeObserver : UIView
 @property(nonatomic, weak) UIWindowScene *observedScene;
 @end
 
 @implementation NabiWindowModeObserver
-- (void)updateConstraints {
+- (void)publishReservedRegions {
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
     if (@available(iOS 27.1, *)) {
-        // UIKit tracks these reads during updateConstraints and invalidates
-        // this view when a fold or an occluding region changes in place.
         NSMutableData *bounds = [NSMutableData data];
         CGFloat scale = self.traitCollection.displayScale;
         for (UIViewReservedRegionKind *kind in @[UIViewReservedRegionKind.divisionRegionKind,
                                                   UIViewReservedRegionKind.occlusionRegionKind]) {
             for (UIViewReservedRegion *region in [self reservedRegionsOfKind:kind]) {
                 CGRect rect = [self convertRect:region.frame toView:self.window];
+                CGRect windowBounds = self.window.bounds;
+                if (nabi_immersive && [kind isEqual:UIViewReservedRegionKind.occlusionRegionKind] &&
+                    windowBounds.size.width > windowBounds.size.height &&
+                    CGRectGetMinX(rect) >= CGRectGetMaxX(windowBounds) - self.window.safeAreaInsets.right &&
+                    CGRectGetMaxX(rect) >= CGRectGetMaxX(windowBounds)) continue;
                 float edges[] = {CGRectGetMinX(rect) * scale, CGRectGetMinY(rect) * scale,
                                  CGRectGetMaxX(rect) * scale, CGRectGetMaxY(rect) * scale};
                 [bounds appendBytes:edges length:sizeof(edges)];
@@ -213,6 +194,9 @@ static char nabi_geometry_observation;
         nabi_mobile_reserved_regions_changed(bounds.bytes, bounds.length / (4 * sizeof(float)));
     }
 #endif
+}
+- (void)updateConstraints {
+    [self publishReservedRegions];
     [super updateConstraints];
 }
 - (void)updateSceneObservation {
@@ -304,8 +288,6 @@ static void nabi_track_window(UIWindow *window) {
     }
 }
 
-// Keep the winit drawing view as the content controller. UIKit only places
-// items in Duo's shared bar when a navigation container owns the toolbar.
 @interface NabiViewerNavigationController : UINavigationController
 @end
 @implementation NabiViewerNavigationController
@@ -342,6 +324,35 @@ static void nabi_refresh_toolbar_host(UIWindow *window) {
 
 bool nabi_ios_vertical_toolbar_available(void) { return nabi_vertical_toolbar; }
 
+static UIImage *nabi_workflow_icon(void) {
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24, 24)];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextRef cg = context.CGContext;
+        CGContextTranslateCTM(cg, 12., 12.);
+        UIBezierPath *border = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(-10., -8., 20., 16.)
+                                                         cornerRadius:3.];
+        border.lineWidth = 1.6;
+        [border stroke];
+
+        CGContextSetLineWidth(cg, 1.6);
+        CGContextSetLineCap(cg, kCGLineCapRound);
+        CGContextSetLineJoin(cg, kCGLineJoinRound);
+        CGContextMoveToPoint(cg, -5.2, 3.2);
+        CGContextAddLineToPoint(cg, -2.6, -3.2);
+        CGContextAddLineToPoint(cg, 0., 3.2);
+        CGContextMoveToPoint(cg, -4.25, 0.91);
+        CGContextAddLineToPoint(cg, -0.95, 0.91);
+        CGContextMoveToPoint(cg, 3.83, -3.2);
+        CGContextAddLineToPoint(cg, 3.83, 3.2);
+        for (CGFloat y = -3.2; y <= 3.2; y += 6.4) {
+            CGContextMoveToPoint(cg, 2.46, y);
+            CGContextAddLineToPoint(cg, 5.2, y);
+        }
+        CGContextStrokePath(cg);
+    }];
+    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
 void nabi_ios_set_toolbar_items(const unsigned char *bytes, size_t length) {
     NabiViewerNavigationController *nav = nabi_navigation;
     if (!nav) return;
@@ -357,10 +368,14 @@ void nabi_ios_set_toolbar_items(const unsigned char *bytes, size_t length) {
     NSMutableArray *items = [NSMutableArray arrayWithCapacity:rows.count];
     for (NSDictionary *row in rows) {
         NSString *command = row[@"id"];
-        UIImage *image = [UIImage systemImageNamed:symbols[row[@"icon"]]];
+        BOOL aiWorkflow = [command isEqualToString:@"ai-workflow"];
+        NSString *symbol = [command isEqualToString:@"slideshow"] && [row[@"active"] boolValue]
+            ? @"pause.rectangle" : symbols[row[@"icon"]];
+        UIImage *image = aiWorkflow ? nabi_workflow_icon() : [UIImage systemImageNamed:symbol];
         UIAction *action = [UIAction actionWithTitle:row[@"title"] image:image identifier:nil
             handler:^(__unused UIAction *sender) { nabi_ios_toolbar_action(command.UTF8String); }];
         UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithPrimaryAction:action];
+        item.accessibilityLabel = row[@"title"];
         item.enabled = [row[@"enabled"] boolValue];
         item.selected = [row[@"active"] boolValue];
         item.accessibilityIdentifier = command;
@@ -379,6 +394,7 @@ static void nabi_schedule_window_mode_refresh(void) {
         UIWindow *window = nabi_window();
         nabi_refresh_toolbar_host(window);
         nabi_track_window(window);
+        if (window) [nabi_window_observer publishReservedRegions];
         nabi_publish_window_mode(window);
     });
 }
@@ -394,18 +410,12 @@ static void nabi_apply_orientation(UIViewController *controller, UIWindow *windo
     if (@available(iOS 16.0, *)) {
         [controller setNeedsUpdateOfSupportedInterfaceOrientations];
         if (window.windowScene) {
-            // Allowing All (or asking for no preference) alone leaves the current
-            // landscape orientation valid. On an explicit return to Auto, make a
-            // one-shot request for the OS orientation preceding our override.
-            // The supported mask stays All, so subsequent rotation belongs to iOS.
             UIInterfaceOrientationMask requested = restoreOrientation ?: nabi_orientations;
             UIWindowSceneGeometryPreferencesIOS *preferences =
                 requested == UIInterfaceOrientationMaskAll
                 ? [[UIWindowSceneGeometryPreferencesIOS alloc] init]
                 : [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:requested];
             [window.windowScene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
-                // A denied request does not turn a standalone window into a
-                // windowed one. Keep this separate from icon visibility.
                 NSLog(@"NABI View: orientation request denied (%@:%ld)", error.domain, (long)error.code);
             }];
         }
@@ -427,7 +437,6 @@ static UIViewController *nabi_controller(UIWindow *window, BOOL applyInitialOrie
     }
     if (controller != initializedController) {
         initializedController = controller;
-        // A lock requested before the window existed applies now.
         if (applyInitialOrientation) nabi_apply_orientation(controller, window, 0);
     }
     return controller;
@@ -437,7 +446,6 @@ void nabi_mobile_set_orientation(int mode) {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *window = nabi_window();
         nabi_track_window(window);
-        // The queued request may have preceded a resize or a scene move.
         int windowMode = nabi_orientation_policy(window);
         int effectiveMode = windowMode == 0 ? mode : 0;
         UIWindowScene *scene = window.windowScene;
@@ -470,13 +478,13 @@ void nabi_mobile_set_orientation(int mode) {
 void nabi_mobile_set_immersive(bool enabled) {
     dispatch_async(dispatch_get_main_queue(), ^{
         nabi_immersive = enabled;
-        // Info.plist keeps application-based status bar appearance.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         [UIApplication.sharedApplication setStatusBarHidden:enabled withAnimation:UIStatusBarAnimationFade];
 #pragma clang diagnostic pop
         UIViewController *controller = nabi_controller(nabi_window(), YES);
         [controller setNeedsUpdateOfHomeIndicatorAutoHidden];
+        [nabi_window_observer setNeedsUpdateConstraints];
     });
 }
 
@@ -506,7 +514,6 @@ static void nabi_share(const unsigned short *text, int length, BOOL disposable) 
         }
         UIActivityViewController *sheet = [[UIActivityViewController alloc]
             initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
-        // iPad presents the sheet as a popover anchored above the bottom bar.
         CGRect bounds = presenter.view.bounds;
         sheet.popoverPresentationController.sourceView = presenter.view;
         sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(bounds), CGRectGetMaxY(bounds) - 48., 1., 1.);
@@ -524,8 +531,12 @@ void nabi_mobile_share_owned(const unsigned short *text, int length) { nabi_shar
 void nabi_mobile_safe_area(float *out) {
     UIWindow *window = nabi_window();
     nabi_controller(window, YES);
+    UIEdgeInsets systemInsets = window.safeAreaInsets;
     UIEdgeInsets insets = nabi_navigation && window.rootViewController == nabi_navigation
-        ? nabi_navigation.topViewController.view.safeAreaInsets : window.safeAreaInsets;
+        ? nabi_navigation.topViewController.view.safeAreaInsets : systemInsets;
+    if (insets.bottom <= systemInsets.bottom) insets.bottom = 0.;
+    CGSize size = window.bounds.size;
+    if (size.width > size.height && insets.right <= systemInsets.right) insets.right = 0.;
     CGFloat scale = window.screen.scale ?: 1.;
     out[0] = insets.top * scale; out[1] = insets.right * scale;
     out[2] = insets.bottom * scale; out[3] = insets.left * scale;
@@ -571,8 +582,6 @@ static BOOL nabi_write_grants(NSDictionary *grants) {
     return saved;
 }
 
-// iOS picker URLs carry implicit security scope. The macOS-only
-// NSURLBookmarkCreationWithSecurityScope option must not be used here.
 static NSString *nabi_save_source(NSArray<NSURL *> *urls, BOOL folder, NSString *reconnecting) {
     if (!urls.count || urls.count > 128) return nil;
     NSMutableArray *bookmarks = [NSMutableArray new], *locations = [NSMutableArray new];
@@ -599,7 +608,6 @@ static NSString *nabi_save_source(NSArray<NSURL *> *urls, BOOL folder, NSString 
     return nabi_write_grants(grants) ? identifier : nil;
 }
 
-// Keep permission/missing-source recovery separate from transient provider I/O.
 static int nabi_document_error(NSError *error, int fileError) {
     if (fileError == EACCES || fileError == EPERM || fileError == ENOENT) return 6;
     if ([error.domain isEqualToString:NSCocoaErrorDomain] &&
@@ -616,8 +624,6 @@ static void nabi_report_source(NSString *identifier, NSString *fallback) {
     nabi_mobile_import_source(identifier.UTF8String, name.UTF8String);
 }
 
-// Called only on Rust workers. Native grants remain in the host and are
-// resolved for each requested file; no original URL reaches source markers.
 int nabi_mobile_read_source(const char *source, const char *item, int output, uint64_t limit,
                             bool (*live)(void *), void *context) {
     @autoreleasepool {
@@ -626,7 +632,6 @@ int nabi_mobile_read_source(const char *source, const char *item, int output, ui
         NSString *token = [NSString stringWithUTF8String:item];
         if (!nabi_valid_source_id(identifier) || !token.length) return 6;
         if (nabi_photos_is_collection(identifier)) return nabi_photos_read(token, output, limit, live, context);
-        // Tokens are one enumerated child name, never an arbitrary path.
         if (![token.lastPathComponent isEqualToString:token] || [@[@".", @".."] containsObject:token]) return 6;
         NSDictionary *record = nabi_grants()[identifier];
         NSArray *bookmarks = [record isKindOfClass:NSDictionary.class] ? record[@"bookmarks"] : nil;
@@ -679,8 +684,6 @@ int nabi_mobile_read_source(const char *source, const char *item, int output, ui
     }
 }
 
-// Bind a Files picker item to the actual regular file observed during import.
-// A provider can replace a child at the same name while the viewer is open.
 static NSString *nabi_file_identity(NSURL *url) {
     struct stat info;
     if (lstat(url.fileSystemRepresentation, &info) != 0 || !S_ISREG(info.st_mode)) return nil;
@@ -724,7 +727,6 @@ static void nabi_import_folder(NSURL *url, NSString *identifier) {
                                             nabi_file_delete_token(item, item.lastPathComponent).UTF8String)) break;
             continue;
         }
-        // Rust consumes and closes the descriptor and skips unsupported files.
         __block BOOL more = YES;
         __block int fileError = 0;
         __block BOOL opened = NO;
@@ -824,8 +826,6 @@ static void nabi_import_documents(NSArray<NSURL *> *urls, NSString *identifier) 
     BOOL same = [previous isKindOfClass:NSDictionary.class] &&
         [previous[@"locations"] isEqual:[selection valueForKey:@"absoluteString"]];
     if (!reconnecting || same) { import(); return; }
-    // Do not replace an existing source with an unrelated folder silently.
-    // Missing previous locations also require an explicit reconnection choice.
     [controller dismissViewControllerAnimated:YES completion:^{
         UIViewController *presenter = nabi_presenter();
         if (!presenter) { [self documentPickerWasCancelled:controller]; return; }
@@ -917,8 +917,6 @@ static BOOL nabi_pick_documents(BOOL folder, NSString *reconnecting, BOOL discov
         if (delegate.busy) return;
         UIViewController *presenter = nabi_presenter();
         if (!presenter) return;
-        // Generic data also exposes AVIF/JXL/RAW extensions not registered with
-        // the OS. The shared Rust import layer validates supported extensions.
         NSArray<UTType *> *types = discoverKind ? @[UTTypeFolder, UTTypeImage, UTTypeData]
             : folder ? @[UTTypeFolder] : @[UTTypeImage, UTTypeData];
         UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
@@ -945,16 +943,12 @@ bool nabi_mobile_reselect(const unsigned short *text, int length) {
     if (!nabi_valid_source_id(identifier) || nabi_photos_is_collection(identifier)) return false;
     NSDictionary *record = nabi_grants()[identifier];
     if (![record isKindOfClass:NSDictionary.class] || ![record[@"folder"] isKindOfClass:NSNumber.class]) {
-        // A missing native grant may still have its local source description.
         NSString *path = [[NSString stringWithUTF8String:nabi_mobile_path(0)]
             stringByAppendingPathComponent:[NSString stringWithFormat:@"document-sources/%@/.nabi-document-source.json", identifier]];
         NSData *data = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
         id marker = data.length <= 1024 * 1024 ? [NSJSONSerialization JSONObjectWithData:data ?: [NSData data] options:0 error:nil] : nil;
         record = [marker isKindOfClass:NSDictionary.class] && [marker[@"id"] isEqual:identifier] ? marker : nil;
     }
-    // A library entry may outlive both its marker and its native bookmark.
-    // Ask for one file or folder, then determine its kind from the selected
-    // URL. The explicit reconnect confirmation still protects the old entry.
     BOOL discoverKind = ![record[@"folder"] isKindOfClass:NSNumber.class];
     return nabi_pick_documents([record[@"folder"] boolValue], identifier, discoverKind);
 }
@@ -1004,7 +998,7 @@ bool nabi_mobile_request_photo_access(void) {
         if (delegate.busy || nabi_mobile_photo_status() != 0) return;
         delegate.busy = YES; accepted = YES;
         [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus status) {
-            (void)status; // The Rust UI obtains the current status after completion.
+            (void)status;
             dispatch_async(dispatch_get_main_queue(), ^{
                 delegate.busy = NO;
                 nabi_mobile_access_action_result(4, true);
@@ -1027,7 +1021,6 @@ bool nabi_mobile_request_photo_access(void) {
     if (self.exporting) return;
     NSURL *url = urls.firstObject;
     if (!url) return;
-    // Opened as a copy, so no security scope is needed. Rust closes the descriptor.
     nabi_mobile_settings_import(open(url.fileSystemRepresentation, O_RDONLY | O_CLOEXEC));
 }
 @end
@@ -1082,7 +1075,6 @@ int nabi_decode_image(const char *path, unsigned char **pixels, unsigned int *wi
         if (!context) { free(data); CGImageRelease(image); return -4; }
         CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
         CGContextRelease(context); CGImageRelease(image);
-        // image::RgbaImage expects straight alpha.
         for (uint64_t i = 0; i < w * h; ++i) {
             unsigned a = data[i * 4 + 3];
             if (a && a < 255) for (int c = 0; c < 3; ++c) data[i * 4 + c] = MIN(255, (data[i * 4 + c] * 255 + a / 2) / a);
@@ -1092,9 +1084,6 @@ int nabi_decode_image(const char *path, unsigned char **pixels, unsigned int *wi
     }
 }
 void nabi_free_image(unsigned char *pixels) { free(pixels); }
-// Scaled while decoding (ImageIO thumbnail path, EXIF transform applied) and
-// drawn once into a caller-allocated sRGB buffer as straight-alpha RGBA.
-// original receives the upright header size. 0 is success.
 typedef unsigned char *(*nabi_scaled_alloc)(void *, size_t);
 int nabi_decode_image_scaled(const char *path, unsigned int max_side, unsigned long long max_pixels,
         nabi_scaled_alloc alloc, void *context, unsigned int *width, unsigned int *height,
@@ -1138,7 +1127,6 @@ int nabi_decode_image_scaled(const char *path, unsigned int max_side, unsigned l
             unsigned a = data[i * 4 + 3];
             if (a && a < 255) for (int c = 0; c < 3; ++c) data[i * 4 + c] = MIN(255, (data[i * 4 + c] * 255 + a / 2) / a);
         }
-        // EXIF orientations 5-8 swap the axes.
         BOOL swapped = orientation >= 5 && orientation <= 8;
         *width = (unsigned int)ow; *height = (unsigned int)oh;
         original[0] = (unsigned int)(swapped ? h : w); original[1] = (unsigned int)(swapped ? w : h);
@@ -1189,7 +1177,7 @@ static void nabi_output_directory(NSURL *folder, NSString *knownID, NSString *in
     NSString *sourceID = knownID ?: nabi_save_source(@[folder], YES, nil);
     if (!sourceID) { nabi_output_selection(NULL, 0); return; }
     NSDictionary *selection = @{@"id":sourceID, @"same_source":@(nabi_contains_source(folder, inputID)), @"token":[bookmark base64EncodedStringWithOptions:0],
-        @"label":folder.lastPathComponent, @"names":names};
+        @"label":folder.lastPathComponent, @"display_path":folder.path, @"names":names};
     NSData *data = [NSJSONSerialization dataWithJSONObject:selection options:0 error:NULL];
     NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     NSData *utf16 = [json dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
@@ -1210,7 +1198,7 @@ static void nabi_output_directory(NSURL *folder, NSString *knownID, NSString *in
 }
 @end
 
-bool nabi_pick_output_folder(const unsigned char *source, size_t length, bool prompt) {
+bool nabi_pick_output_folder(const unsigned char *source, size_t length, bool prompt, __unused bool rememberWrite) {
     NSString *identifier = [[NSString alloc] initWithBytes:source length:length encoding:NSUTF8StringEncoding];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *initial = nabi_output_source(identifier);
@@ -1235,8 +1223,15 @@ int nabi_store_output_json(const unsigned short *text,int length) {
         NSString *json=[[NSString alloc] initWithCharacters:text length:length];
         NSArray *args=[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
         if (args.count!=4) return -1;
-        NSData *bookmark=[[NSData alloc] initWithBase64EncodedString:args[0] options:0];
-        NSURL *folder=[NSURL URLByResolvingBookmarkData:bookmark options:0 relativeToURL:nil bookmarkDataIsStale:NULL error:NULL];
+        NSURL *folder = nil;
+        if ([args[0] isEqualToString:@"downloads"]) {
+            NSURL *documents = [[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask] firstObject];
+            folder = [documents URLByAppendingPathComponent:@"Downloads" isDirectory:YES];
+            if (!folder || ![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL]) return -1;
+        } else {
+            NSData *bookmark = [[NSData alloc] initWithBase64EncodedString:args[0] options:0];
+            folder = [NSURL URLByResolvingBookmarkData:bookmark options:0 relativeToURL:nil bookmarkDataIsStale:NULL error:NULL];
+        }
         if (!folder) return -1;
         BOOL access=[folder startAccessingSecurityScopedResource];
         NSURL *url=[folder URLByAppendingPathComponent:args[2] isDirectory:NO];
@@ -1252,8 +1247,6 @@ int nabi_store_output_json(const unsigned short *text,int length) {
     }
 }
 
-// Called from the file-operation worker. PhotoKit owns the system confirmation
-// and applies the whole selection in one transaction.
 void nabi_delete_originals(const uint8_t *json, size_t length, int *results, size_t count) {
     @autoreleasepool {
         NSArray *args = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:json length:length]

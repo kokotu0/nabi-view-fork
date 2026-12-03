@@ -11,7 +11,6 @@
 #include <chrono>
 #include "../nabi_preview.h"
 
-// One stream-only COM class supplies both isolated shell interfaces.
 static const CLSID CLSID_NabiPreview = {0x6b130ef4,0xe2c7,0x4bfd,{0xa5,0xa9,0x62,0xcd,0x3b,0xf8,0x2f,0x40}};
 static HMODULE module;
 static LONG objects = 0;
@@ -67,7 +66,7 @@ static std::string extension(const std::vector<uint8_t>& bytes, IStream *stream)
     if (!result.empty()) return result;
     std::string head(bytes.begin(), bytes.begin() + std::min<size_t>(bytes.size(), 512));
     if (head.find("<svg") != std::string::npos || head.find("<?xml") != std::string::npos) return "svg";
-    return "bin"; // The shared image reader detects the remaining file signatures.
+    return "bin";
 }
 
 static HRESULT bitmap(IStream *stream, UINT side, HBITMAP *result, SIZE *dimensions) {
@@ -257,8 +256,6 @@ extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID id, void **va
     HRESULT status=factory->QueryInterface(id,value); factory->Release(); return status;
 }
 extern "C" HRESULT WINAPI DllCanUnloadNow() {
-    // Rust/native codec TLS may outlive a call; keep both modules loaded until
-    // the isolated system host exits, while Unload frees all per-file pixels.
     if (objects != 0 || locks != 0 || decoderLoaded != 0) return S_FALSE;
     UnregisterClassW(L"NabiViewPreview", module);
     return S_OK;
